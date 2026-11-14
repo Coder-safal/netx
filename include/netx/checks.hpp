@@ -8,14 +8,20 @@
 
 namespace netx {
 enum class Status { pass, warn, fail, skipped };
+// Orders keys so embedded numbers compare by value: record_2 sorts before record_10.
+struct NaturalLess {
+    bool operator()(const std::string& left, const std::string& right) const;
+};
 struct Result {
     explicit Result(std::string name) : check(std::move(name)) {}
     std::string check;
     Status status = Status::pass;
     std::string summary;
-    std::map<std::string, std::string> details;
+    std::map<std::string, std::string, NaturalLess> details;
     std::vector<std::string> hints;
     double elapsed_ms = 0;
+    // A SKIPPED check that cannot apply to this target (TLS for plain HTTP) does not affect the exit code.
+    bool not_applicable = false;
 };
 struct Options {
     int timeout = 5;

@@ -28,7 +28,7 @@ constexpr std::string_view help =
     "  ports          Local listening TCP and bound UDP sockets\n"
     "  ping HOST      ICMP latency/loss/jitter, with TCP fallback\n"
     "  trace HOST     Route probes using traceroute\n\n"
-    "Shared: --json --timeout SECONDS (1..30, default 5) -4 -6\n"
+    "Shared: --json --timeout SECONDS (1..30; default 5, dns 2) -4 -6\n"
     "DNS: --type A|AAAA|CNAME|MX|NS|TXT|SOA|CAA|PTR\n"
     "     --server IPV4[:PORT] --compare IPV4,IPV4\n"
     "HTTP/diagnose/check: --max-redirects N --max-body BYTES --ca-file PATH\n"
@@ -59,7 +59,9 @@ bool valid_host(std::string host) {
             if (!length || previous == '-') return false;
             length = 0;
         } else {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+            // Underscores are valid DNS labels (_dmarc, _domainkey, SRV names) even though hostnames forbid them.
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return false;
             if ((!length && c == '-') || ++length > 63) return false;
         }
         previous = c;
@@ -120,8 +122,14 @@ std::vector<Result> diagnose(const Target& target, const Options& options,
         results.push_back(literal);
     } else {
         auto dns = dns_result({target.host, options.family == 6 ? "AAAA" : "A", "", options.timeout}, resolver);
-        if (dns.status == Status::fail && options.family == 0)
+        if (dns.status == Status::fail && options.family == 0) {
+            // Keep the A failure visible instead of replacing it with the AAAA attempt.
+            const auto ipv4 = dns;
             dns = dns_result({target.host, "AAAA", "", options.timeout}, resolver);
+            dns.elapsed_ms += ipv4.elapsed_ms;
+            if (dns.status == Status::fail) dns.summary = ipv4.summary + "; " + dns.summary;
+            else dns.details["ipv4_lookup"] = ipv4.summary;
+        }
         results.push_back(dns);
     }
     bool ready = results.back().status != Status::fail;
@@ -140,7 +148,11 @@ std::vector<Result> diagnose(const Target& target, const Options& options,
         results.push_back(combined);
     } else results.push_back(skipped("TCP", "DNS prerequisite failed"));
     if (!ready) results.push_back(skipped("TLS", "DNS/TCP prerequisite failed"));
-    else if (!target.secure) results.push_back(skipped("TLS", "HTTP URL uses plaintext; TLS is not applicable"));
+    else if (!target.secure) {
+        auto tls = skipped("TLS", "HTTP URL uses plaintext; TLS is not applicable");
+        tls.not_applicable = true;
+        results.push_back(tls);
+    }
     else {
         results.push_back(tls_check(target, options));
         ready = results.back().status != Status::fail;
@@ -151,8 +163,9 @@ std::vector<Result> diagnose(const Target& target, const Options& options,
     const auto code = result_exit(results);
     conclusion.status = code == 1 ? Status::fail : code == 3 ? Status::warn : Status::pass;
     conclusion.summary = code == 1 ? "A deployment check failed; inspect the first FAIL and its hints." :
-                         code == 3 ? "The endpoint responded, with warnings or inapplicable checks; review the details." :
-                                     "DNS, connectivity, certificate, and HTTP checks passed.";
+                         code == 3 ? "The endpoint responded with warnings or skipped checks; review the details." :
+                         target.secure ? "DNS, connectivity, certificate, and HTTP checks passed." :
+                                         "DNS, connectivity, and HTTP checks passed; TLS does not apply to plain HTTP.";
     results.push_back(conclusion);
     return results;
 }

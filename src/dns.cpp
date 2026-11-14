@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cerrno>
+#include <cstdlib>
 #include <map>
 #include <sstream>
 
@@ -114,7 +115,8 @@ DnsResult lookup_dns(const DnsOptions& options) {
     } guard{&state};
     state.retrans = options.timeout_seconds;
     state.retry = 1;
-    // Preserve negative DNS replies for diagnostics instead of silently retrying them.
+    // Required: glibc's res_nsend skips SERVFAIL/REFUSED replies and reports a timeout unless pfcode is non-zero
+    // (its "called from dig" path). Keeping it lets SERVFAIL reach parse_dns_response. Covered by servfail.test.
     state.pfcode = 1;
     if (!options.server.empty()) {
         sockaddr_in server{};
@@ -136,6 +138,14 @@ DnsResult lookup_dns(const DnsOptions& options) {
             result.error = "DNS server must be an IPv4 address";
             return result;
         }
+#ifdef __GLIBC__
+        // glibc stores IPv6 resolv.conf servers in heap-allocated _u._ext.nsaddrs entries and res_nclose only
+        // frees the first nscount of them. Release them all before narrowing to one server so none leak.
+        for (auto& address : state._u._ext.nsaddrs) {
+            std::free(address);
+            address = nullptr;
+        }
+#endif
         state.nsaddr_list[0] = server;
         state.nscount = 1;
     }
