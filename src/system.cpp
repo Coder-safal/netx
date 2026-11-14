@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <numeric>
 #include <regex>
 #include <sstream>
@@ -75,6 +76,16 @@ Process run(const std::vector<std::string>& command, int timeout_seconds) {
     close(pipes[0]);
     result.exit = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
     return result;
+}
+std::string number(double value, int precision) {
+    std::ostringstream output;
+    output << std::fixed << std::setprecision(precision) << value;
+    auto text = output.str();
+    if (text.find('.') != std::string::npos) {
+        while (text.back() == '0') text.pop_back();
+        if (text.back() == '.') text.pop_back();
+    }
+    return text;
 }
 bool permission_error(const Process& process) {
     return process.exit == 126 || process.output.find("permitted") != std::string::npos ||
@@ -146,7 +157,7 @@ Result ports_check(const Options& options) {
             if (options.port_filter && port != options.port_filter) continue;
             const auto owner = owners.find(fields[9]);
             const auto program = owner != owners.end() ? owner->second :
-                                 denied ? "unknown (permission denied)" : "unknown";
+                                 denied ? "unknown (owner hidden; run as root to see all owners)" : "unknown";
             result.details[std::to_string(++rows)] = protocol + " " + endpoint(fields[1], ipv6) +
                 " -> " + endpoint(fields[2], ipv6) + " " + (options.established ? "ESTABLISHED" : tcp ? "LISTEN" : "BOUND") +
                 " " + program;
@@ -173,14 +184,14 @@ Result ping_check(const Target& target, const Options& options) {
     result.details["method"] = "ICMP";
     if (process.exit == 127 || permission_error(process)) {
         result.details["method"] = "TCP fallback: ICMP helper missing or permission denied";
-        Options attempt = options;
         std::vector<double> samples;
         for (int i = 0; i < options.count; ++i) {
-            for (const auto& tcp : tcp_checks(target, attempt)) {
+            for (const auto& tcp : tcp_checks(target, options)) {
                 if (tcp.status == Status::pass) { samples.push_back(tcp.elapsed_ms); break; }
             }
         }
-        result.details["packet_loss"] = std::to_string(100.0 * (options.count - samples.size()) / options.count) + "% (TCP attempts)";
+        const auto lost = static_cast<double>(options.count) - static_cast<double>(samples.size());
+        result.details["packet_loss"] = number(100.0 * lost / options.count, 1) + "% (TCP attempts)";
         if (samples.empty()) {
             result.status = Status::fail;
             result.summary = "ICMP unavailable and TCP fallback could not connect";
@@ -190,8 +201,8 @@ Result ping_check(const Target& target, const Options& options) {
             const auto mean = std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
             double variance = 0;
             for (const auto sample : samples) variance += (sample - mean) * (sample - mean);
-            result.details["latency_mean_ms"] = std::to_string(mean);
-            result.details["jitter_stddev_ms"] = std::to_string(std::sqrt(variance / samples.size()));
+            result.details["latency_mean_ms"] = number(mean, 3);
+            result.details["jitter_stddev_ms"] = number(std::sqrt(variance / samples.size()), 3);
         }
     } else {
         result.details["probe_output"] = process.output;

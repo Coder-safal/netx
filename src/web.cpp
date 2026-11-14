@@ -183,7 +183,11 @@ Result http_check(const Target& target, const Options& options) {
         }
         curl_easy_setopt(curl.get(), CURLOPT_URL, current.c_str());
         curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, static_cast<long>(remaining));
+        // --max-body and the header cap apply to each response, not the sum of the redirect chain.
         headers.location.clear();
+        headers.used = 0;
+        body.used = 0;
+        body.exceeded = false;
         error[0] = '\0';
         const auto code = curl_easy_perform(curl.get());
         timings(curl.get(), result);
@@ -242,6 +246,8 @@ Result tls_check(const Target& target, const Options& options) {
     curl_easy_setopt(curl.get(), CURLOPT_CERTINFO, 1L);
     const auto code = curl_easy_perform(curl.get());
     timings(curl.get(), result);
+    // A connect-only handshake sends no request, so there is no first byte to time.
+    result.details.erase("first_byte");
     if (code != CURLE_OK) {
         failure(result, code, error);
         result.details["hostname_and_trust"] = "verification failed or handshake incomplete";
