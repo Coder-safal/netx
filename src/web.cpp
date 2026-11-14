@@ -323,6 +323,9 @@ std::vector<Result> tcp_checks(const Target& target, const Options& options) {
             Result result{"TCP/IPv" + std::to_string(family)};
             const auto code = curl_easy_perform(curl.get());
             timings(curl.get(), result);
+            // A bare TCP connect has no TLS handshake or response, so those timings are meaningless here.
+            result.details.erase("tls");
+            result.details.erase("first_byte");
             if (code != CURLE_OK) {
                 if (code == CURLE_COULDNT_RESOLVE_HOST) {
                     result.status = Status::skipped;

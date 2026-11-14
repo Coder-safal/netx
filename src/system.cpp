@@ -211,7 +211,7 @@ Result ping_check(const Target& target, const Options& options) {
                          process.exit == 0 ? "ICMP replies received from " + target.host : "ICMP probe failed for " + target.host;
         std::smatch match;
         if (std::regex_search(process.output, match, std::regex("([0-9.]+)% packet loss"))) {
-            result.details["packet_loss"] = match[1];
+            result.details["packet_loss"] = match[1].str() + "%";
             if (result.status == Status::pass && match[1] != "0") result.status = Status::warn;
         }
         if (std::regex_search(process.output, match, std::regex("= ([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+) ms"))) {

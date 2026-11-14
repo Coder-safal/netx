@@ -47,11 +47,11 @@ internationalised domains must be supplied in punycode form.
 HTTP reports status, redirect chain, response bytes, remote address, and DNS,
 connect, TLS, first-byte and total timings. HTTP status >=400 fails. Redirects
 301/302/303/307/308 follow relative or absolute HTTP(S) locations. Repeated URLs,
-more than 10 redirects by default, and bodies over 1 MiB across the chain fail.
+more than 10 redirects by default, and any single response body over 1 MiB fail.
 `--max-redirects` accepts 0..50; `--max-body` accepts 1..104857600 bytes.
 The timeout defaults to 5 seconds for the complete HTTP chain. Phase timings
-refer to the final attempted hop; total spans the entire chain. Headers are
-limited to 64 KiB across the chain. Response bodies are discarded, not printed.
+refer to the final attempted hop; total spans the entire chain. Each response's
+headers are limited to 64 KiB. Response bodies are discarded, not printed.
 
 TLS performs a handshake with SNI for DNS hostnames, verifies hostname and trust,
 and reports the leaf subject, issuer, start/expiry dates, and days remaining.
@@ -79,8 +79,8 @@ ports (1..65535); default is the target URL's port. Timeout applies per connecti
 Ports reads Linux `/proc/net/tcp`, `tcp6`, `udp`, and `udp6`: listening TCP and
 bound/unconnected UDP sockets by default, established TCP with `--established`.
 `--port` filters the local port. Socket inode owners are mapped through readable
-`/proc/PID/fd` entries. Unavailable names show `unknown`, or `unknown (permission
-denied)` if process inspection was denied. No root requirement is imposed.
+`/proc/PID/fd` entries. Unavailable names show `unknown`, or `unknown (owner hidden;
+run as root to see all owners)` if some processes could not be inspected. No root requirement is imposed.
 
 ## Ping and trace
 

@@ -61,7 +61,7 @@ class DNS(socketserver.BaseRequestHandler):
             28: socket.inet_pton(socket.AF_INET6, '2001:db8::1'),
             5: b'\x05alias\x04test\x00',
             2: b'\x02ns\x04test\x00',
-            15: b'\x00\x0a\x04mail\x04test\x00',
+            15: b'\x00\x00\x00' if name == 'nullmx.test' else b'\x00\x0a\x04mail\x04test\x00',
             16: b'\x05hello\x05world',
             6: b'\x02ns\x04test\x00\x04host\x04test\x00' + struct.pack('!IIIII', 1, 2, 3, 4, 5),
             257: b'\x00\x05issueissuer.test',
@@ -181,6 +181,8 @@ subjectAltName=IP:127.0.0.1,DNS:localhost
                 host = '192.0.2.1' if kind == 'PTR' else 'fixture.test'
                 report = self.report('dns', host, '--type', kind, '--server', self.dns_address)[0]
                 self.assertEqual(report['details']['record_1'], answer + '  TTL 120s')
+        report = self.report('dns', 'nullmx.test', '--type', 'MX', '--server', self.dns_address)[0]
+        self.assertEqual(report['details']['record_1'], '0 .  TTL 120s')
         report = self.report('dns', '_dmarc.fixture.test', '--type', 'TXT', '--server', self.dns_address)[0]
         self.assertEqual(report['details']['record_1'], '"hello" "world"  TTL 120s')
         reports = self.report('dns', 'fixture.test', '--compare', self.dns_address + ',' + self.dns_address)
@@ -212,7 +214,8 @@ subjectAltName=IP:127.0.0.1,DNS:localhost
 
     def test_tcp_and_ports(self):
         port = self.http.server_port
-        self.report('tcp', '127.0.0.1', '--ports', str(port), '-4')
+        report = self.report('tcp', '127.0.0.1', '--ports', str(port), '-4')[0]
+        self.assertNotIn('first_byte', report['details'])
         report = self.report('ports', '--port', str(port))[0]
         self.assertTrue(any(f':{port} ' in value for value in report['details'].values()))
         with socket.create_connection(('127.0.0.1', port)):
@@ -295,6 +298,7 @@ subjectAltName=IP:127.0.0.1,DNS:localhost
         ping.write_text("#!/bin/sh\necho '1 packets transmitted, 1 received, 0% packet loss'\necho 'rtt min/avg/max/mdev = 0.1/0.2/0.3/0.1 ms'\n")
         report = self.report('ping', '127.0.0.1', '--count', '1', env=env)[0]
         self.assertEqual(report['details']['latency_mean_ms'], '0.2')
+        self.assertEqual(report['details']['packet_loss'], '0%')
 
 
 if __name__ == '__main__':

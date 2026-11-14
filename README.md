@@ -4,6 +4,13 @@ C++17 network diagnostics for Linux. The current development version is **0.1.0*
 All nine commands below are implemented. Release publishing and cross-Ubuntu
 verification remain pending; see [validation notes](docs/VALIDATION.md).
 
+📖 **[Usage guide](docs/USAGE.md)**: every command, which options each one supports,
+sample output, and exit codes. Jump to the
+[option support table](docs/USAGE.md#option-support-by-command) or a command:
+[dns](docs/USAGE.md#dns) · [http](docs/USAGE.md#http) · [tls](docs/USAGE.md#tls) ·
+[diagnose](docs/USAGE.md#diagnose) · [check](docs/USAGE.md#check) · [tcp](docs/USAGE.md#tcp) ·
+[ports](docs/USAGE.md#ports) · [ping](docs/USAGE.md#ping) · [trace](docs/USAGE.md#trace)
+
 ## Download and install on Ubuntu 24.04 (amd64)
 
 Install the `.deb` package to run `netx` from any directory without compiling it.
@@ -82,6 +89,9 @@ the source checkout, skip `git clone` and run the CMake commands from its direct
 
 ## Commands you can run
 
+See the **[usage guide](docs/USAGE.md)** for every command, a table of which
+options each command supports, sample output, exit codes, and scripting examples.
+
 ```sh
 ./build/netx --help
 ./build/netx --version
@@ -159,6 +169,7 @@ copy your shell runs. `~/.local/bin/netx` may take precedence over the packaged
 
 ## Project documents
 
+- [Usage guide: every command and option](docs/USAGE.md)
 - [CLI behavior and options](CLI_SPEC.md)
 - [Requirements](REQUIREMENTS.md)
 - [Architecture](ARCHITECTURE.md)

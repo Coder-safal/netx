@@ -81,7 +81,8 @@ DnsResult parse_dns_response(const unsigned char* packet, int size, int type) {
                 const auto consumed = dn_expand(packet, packet + size, data + offset, name.data(), name.size());
                 if (consumed < 0 || offset + consumed > length) { valid = false; break; }
                 if (i) text += ' ';
-                text += name.data();
+                // dn_expand renders the root name as "", e.g. a null MX (RFC 7505); show it as ".".
+                text += name[0] ? name.data() : ".";
                 offset += consumed;
             }
             if (valid && type == ns_t_soa) {
