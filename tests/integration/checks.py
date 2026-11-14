@@ -181,6 +181,8 @@ subjectAltName=IP:127.0.0.1,DNS:localhost
                 host = '192.0.2.1' if kind == 'PTR' else 'fixture.test'
                 report = self.report('dns', host, '--type', kind, '--server', self.dns_address)[0]
                 self.assertEqual(report['details']['record_1'], answer + '  TTL 120s')
+        report = self.report('dns', '_dmarc.fixture.test', '--type', 'TXT', '--server', self.dns_address)[0]
+        self.assertEqual(report['details']['record_1'], '"hello" "world"  TTL 120s')
         reports = self.report('dns', 'fixture.test', '--compare', self.dns_address + ',' + self.dns_address)
         self.assertEqual(len(reports), 2)
         self.report('dns', '2001:db8::1', '--type', 'PTR', '--server', self.dns_address)
@@ -252,9 +254,12 @@ subjectAltName=IP:127.0.0.1,DNS:localhost
         self.assertIn('expired', report['summary'])
 
     def test_diagnose_dependencies(self):
-        report = self.report('diagnose', self.url, expected=3)
+        # TLS cannot apply to plain HTTP, so its SKIPPED step must not turn a healthy endpoint into exit 3.
+        report = self.report('diagnose', self.url)
         self.assertEqual([step['check'] for step in report], ['DNS', 'TCP', 'TLS', 'HTTP', 'CONCLUSION'])
         self.assertEqual(report[2]['status'], 'SKIPPED')
+        self.assertEqual(report[4]['status'], 'PASS')
+        self.assertEqual(self.run_netx('check', self.url).returncode, 0)
         with socket.socket() as reserved:
             reserved.bind(('127.0.0.1', 0))
             report = self.report('diagnose', f'https://127.0.0.1:{reserved.getsockname()[1]}', expected=1)

@@ -1,3 +1,4 @@
+#include "netx/checks.hpp"
 #include "netx/cli.hpp"
 #include "netx/version.hpp"
 
@@ -91,6 +92,68 @@ int main() {
                "DNS lookup failure returns 1");
         expect(output.str().empty(), "failed DNS leaves stdout empty");
         expect(errors.str().find("NXDOMAIN") != std::string::npos, "DNS failure explains cause");
+    }
+    {
+        std::ostringstream output, errors;
+        const auto resolver = [&](const netx::DnsOptions& options) {
+            expect(options.host == "_dmarc.safal.me", "DNS accepts underscore labels");
+            return netx::DnsResult{{{"\"v=DMARC1\"", 60}}, "", 1};
+        };
+        expect(netx::run_cli({"dns", "_dmarc.safal.me", "--type", "TXT"}, output, errors, resolver) == 0,
+               "underscore TXT lookup succeeds");
+        check_invalid({"dns", "bad_host.", "--type", "INVALID"});
+    }
+    {
+        std::ostringstream output, errors;
+        const auto resolver = [&](const netx::DnsOptions&) {
+            netx::DnsResult result;
+            for (int index = 1; index <= 12; ++index) result.records.push_back({"192.0.2." + std::to_string(index), 60});
+            return result;
+        };
+        expect(netx::run_cli({"dns", "safal.me", "--json"}, output, errors, resolver) == 0, "multi-record DNS succeeds");
+        const auto text = output.str();
+        const auto second = text.find("\"record_2\"");
+        const auto tenth = text.find("\"record_10\"");
+        expect(second != std::string::npos && tenth != std::string::npos && second < tenth,
+               "record_2 is rendered before record_10");
+    }
+    {
+        std::ostringstream output, errors;
+        const auto resolver = [&](const netx::DnsOptions&) {
+            return netx::DnsResult{{{"caf\xc3\xa9 \xf0\x9f\x8c\x90 bad\xff", 60}}, "", 1};
+        };
+        expect(netx::run_cli({"dns", "safal.me", "--type", "TXT", "--json"}, output, errors, resolver) == 0,
+               "UTF-8 TXT lookup succeeds");
+        expect(output.str().find("caf\xc3\xa9 \xf0\x9f\x8c\x90 bad\\ufffd") != std::string::npos,
+               "JSON keeps valid UTF-8 and replaces invalid bytes");
+    }
+    {
+        std::ostringstream output, errors;
+        const auto resolver = [&](const netx::DnsOptions& options) {
+            return netx::DnsResult{{}, options.type == "A" ? "A-failure" : "AAAA-failure", 1};
+        };
+        expect(netx::run_cli({"diagnose", "missing.invalid", "--json"}, output, errors, resolver) == 1,
+               "diagnose fails when DNS fails");
+        expect(output.str().find("A-failure") != std::string::npos && output.str().find("AAAA-failure") != std::string::npos,
+               "diagnose reports both the A and AAAA failures");
+    }
+    {
+        netx::NaturalLess less;
+        expect(less("record_2", "record_10") && !less("record_10", "record_2"), "natural order compares numbers");
+        expect(less("chain_1_Cert", "chain_1_Issuer") && less("a", "b") && less("a", "a1"), "natural order for text");
+        expect(!less("key", "key") && (less("1", "01") != less("01", "1")), "natural order is strict");
+    }
+    {
+        netx::Result skipped{"TLS"};
+        skipped.status = netx::Status::skipped;
+        expect(netx::result_exit({skipped}) == 3, "a skipped check warns");
+        skipped.not_applicable = true;
+        expect(netx::result_exit({skipped}) == 0, "a not-applicable check does not warn");
+        netx::Result http{"HTTP"};
+        std::ostringstream text;
+        netx::render_results({http}, false, text);
+        expect(text.str().find("Elapsed time:") != std::string::npos && text.str().find("Lookup time") == std::string::npos,
+               "non-DNS checks are not labelled as a lookup");
     }
     return failures == 0 ? 0 : 1;
 }
