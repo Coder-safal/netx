@@ -30,7 +30,8 @@ directly, ignoring proxy environment variables. Private CAs can be supplied with
 ## DNS
 
 Types: A (default), AAAA, CNAME, MX, NS, TXT, SOA, CAA, PTR. PTR accepts IPv4,
-IPv6, or an already-reversed DNS name. Default resolver: system configuration.
+IPv6, or an already-reversed DNS name. Names may contain underscore labels such as
+`_dmarc.example.com`. Default resolver: system configuration.
 `--server` accepts an IPv4 address, optionally followed by a port. `--compare`
 queries each of up to 32 comma-separated resolvers and reports them separately.
 No consensus or DNSSEC validation is claimed. Results include record data, TTL,
@@ -64,7 +65,8 @@ Order: DNS, TCP, TLS, HTTP, conclusion. A literal IP bypasses DNS with an
 explanation. DNS accepts either A or AAAA unless a family is forced. TCP passes
 if either available family connects and includes both family outcomes. Failed
 prerequisites cause dependent checks to be SKIPPED. Plain HTTP skips TLS as
-inapplicable. `check` runs the same checks with a short text summary. `--deployment`
+inapplicable; that skip does not affect the exit code. When an unforced A lookup
+fails, the AAAA attempt is reported together with the A error. `check` runs the same checks with a short text summary. `--deployment`
 explicitly selects this same deployment-check behavior. Both also accept the HTTP
 redirect/body limits. Each step has its own timeout; there is no overall deadline.
 
@@ -105,4 +107,7 @@ are plain stderr messages and are not schema reports. DNS text failures go to
 stderr; other text check reports go to stdout.
 
 Exit codes: 0 = all pass; 1 = any failure; 2 = invalid usage/internal error;
-3 = warnings/skips without failure. The JSON `exit_code` matches the process exit.
+3 = warnings/skips without failure (a check that is not applicable, such as TLS
+for plain HTTP, is not counted). The JSON `exit_code` matches the process exit.
+Detail keys with numbers are ordered numerically (`record_2` before `record_10`).
+JSON strings carry valid UTF-8 unchanged; invalid bytes become U+FFFD.

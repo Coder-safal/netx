@@ -37,7 +37,8 @@ netx trace safal.me --timeout 1
 .fi
 .SH EXIT STATUS
 0: all checks pass. 1: a check failed. 2: usage or internal error.
-3: warnings or skipped checks without a failure.
+3: warnings or skipped checks without a failure. TLS skipped for a plain HTTP
+URL is not applicable and does not count.
 .SH NOTES
 TLS verifies hostname and trust. Use --ca-file for private CAs.
 HTTP(S) checks ignore proxy environment variables and connect directly.

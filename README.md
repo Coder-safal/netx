@@ -117,7 +117,8 @@ chain. DNS resolvers must be IPv4 addresses, optionally `IP:PORT`.
 
 Exit codes: **0** pass, **1** check failed, **2** invalid usage/internal error,
 **3** warning or skipped check. Check `echo $?` immediately after a command.
-Plain HTTP diagnosis reports TLS as SKIPPED and returns 3. Missing IPv6 records
+Plain HTTP diagnosis reports TLS as SKIPPED (not applicable) and still returns 0
+when every applicable check passes. Missing IPv6 records
 are shown separately by `tcp`; diagnosis passes TCP when either family connects.
 Ping uses the system `ping` helper, falling back to TCP when ICMP is unavailable.
 Trace uses `traceroute` and reports SKIPPED when it is missing or forbidden.
