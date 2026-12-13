@@ -69,7 +69,9 @@ void timings(CURL* curl, Result& result) {
     result.details["total"] = milliseconds(total);
     char* address = nullptr;
     curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &address);
-    if (address) result.details["address"] = address;
+    // Only report an address that was actually used; a failed lookup leaves it empty.
+    if (address && *address) result.details["address"] = address;
+    else result.details.erase("address");
 }
 void failure(Result& result, CURLcode code, const char* error) {
     result.status = Status::fail;
@@ -101,12 +103,16 @@ struct Headers {
     std::string statuses;
     std::string location;
     std::size_t used = 0;
+    bool exceeded = false;
 };
 std::size_t header(char* data, std::size_t size, std::size_t count, void* pointer) {
     const auto amount = size * count;
     auto& headers = *static_cast<Headers*>(pointer);
     headers.used += amount;
-    if (headers.used > 65536) return 0;
+    if (headers.used > 65536) {
+        headers.exceeded = true;
+        return 0;
+    }
     std::string line(data, amount);
     if (line.rfind("HTTP/", 0) == 0) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -169,6 +175,7 @@ Result http_check(const Target& target, const Options& options) {
     std::string current = target.url;
     const auto started = std::chrono::steady_clock::now();
     int redirects = 0;
+    std::string downgrade;
     while (true) {
         const auto remaining = options.timeout * 1000 - std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started).count();
@@ -186,6 +193,7 @@ Result http_check(const Target& target, const Options& options) {
         // --max-body and the header cap apply to each response, not the sum of the redirect chain.
         headers.location.clear();
         headers.used = 0;
+        headers.exceeded = false;
         body.used = 0;
         body.exceeded = false;
         error[0] = '\0';
@@ -197,6 +205,7 @@ Result http_check(const Target& target, const Options& options) {
         if (code != CURLE_OK) {
             failure(result, code, error);
             if (body.exceeded) result.summary = "Response body exceeds --max-body limit";
+            if (headers.exceeded) result.summary = "Response headers exceed the 64 KiB limit";
             break;
         }
         const bool redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
@@ -204,6 +213,12 @@ Result http_check(const Target& target, const Options& options) {
             result.status = status >= 400 ? Status::fail : Status::pass;
             result.summary = "HTTP " + std::to_string(status) + " from " + current;
             if (status >= 400) result.hints.push_back("The server responded; inspect the application route and server logs.");
+            else if (!downgrade.empty()) {
+                // The chain still works, but a request left HTTPS and travelled in plaintext.
+                result.status = Status::warn;
+                result.summary += " after an HTTPS to HTTP redirect";
+                result.hints.push_back("Redirect HTTPS clients only to https:// URLs.");
+            }
             break;
         }
         if (redirects++ >= options.redirects) {
@@ -218,7 +233,12 @@ Result http_check(const Target& target, const Options& options) {
             result.summary = "Invalid redirect URL";
             break;
         }
-        try { current = parse_target(part(next.get(), CURLUPART_URL)).url; }
+        try {
+            const auto next_target = parse_target(part(next.get(), CURLUPART_URL));
+            if (downgrade.empty() && current.rfind("https://", 0) == 0 && !next_target.secure)
+                downgrade = current + " -> " + next_target.url;
+            current = next_target.url;
+        }
         catch (const std::exception& exception) {
             result.status = Status::fail;
             result.summary = exception.what();
@@ -226,6 +246,7 @@ Result http_check(const Target& target, const Options& options) {
         }
     }
     result.details["redirect_chain"] = headers.statuses;
+    if (!downgrade.empty()) result.details["downgrade"] = downgrade;
     result.details["body_bytes"] = std::to_string(body.used);
     result.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     result.details["total"] = milliseconds(result.elapsed_ms / 1000);
@@ -309,6 +330,7 @@ std::vector<Result> tcp_checks(const Target& target, const Options& options) {
     }
     std::vector<Result> results;
     for (const auto port : ports) {
+        const auto first = results.size();
         for (const int family : {4, 6}) {
             if (options.family && family != options.family) continue;
             const auto host = target.host.find(':') != std::string::npos ? "[" + target.host + "]" : target.host;
@@ -334,6 +356,19 @@ std::vector<Result> tcp_checks(const Target& target, const Options& options) {
             } else result.summary = "Connected to " + target.host + ":" + std::to_string(port);
             result.details["port"] = std::to_string(port);
             results.push_back(std::move(result));
+        }
+        // A family without addresses is only SKIPPED while another family could be tried. If no attempted family
+        // resolved at all (unknown name, or a forced family the host lacks), the target is unreachable: FAIL.
+        bool resolved = false;
+        for (auto index = first; index < results.size(); ++index) resolved |= results[index].status != Status::skipped;
+        if (!resolved) {
+            for (auto index = first; index < results.size(); ++index) {
+                auto& attempt = results[index];
+                attempt.status = Status::fail;
+                attempt.summary = (options.family ? "No IPv" + std::to_string(options.family) + " address for " :
+                                                    "Could not resolve ") + target.host;
+                attempt.hints.push_back("Check the hostname, its DNS records, and the system resolver.");
+            }
         }
     }
     return results;
