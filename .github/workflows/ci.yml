@@ -1,30 +1,190 @@
-name: Build and test
+name: CI
 
+# Builds, tests, analyses, and packages netx. Nothing here tags, releases, or publishes anything, and no secrets are used.
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEPENDENCIES: cmake g++ make libcurl4-openssl-dev python3 openssl iputils-ping traceroute
+
 jobs:
   build:
+    name: Build and test (${{ matrix.os }}, ${{ matrix.build_type }})
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         build_type: [Debug, Release]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev python3 openssl iputils-ping traceroute
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTING=ON
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPENDENCIES
+      - name: Configure (warnings are errors)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTING=ON -DNETX_WARNINGS_AS_ERRORS=ON
       - name: Build
-        run: cmake --build build --parallel 2
+        run: cmake --build build --parallel 4
       - name: Test
-        run: ctest --test-dir build --output-on-failure
-      - name: Check installed executable
+        run: ctest --test-dir build --output-on-failure --timeout 300
+      - name: Check the installed tree
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/netx"
-          "$RUNNER_TEMP/netx/bin/netx" --version
+          "$RUNNER_TEMP/netx/bin/netx" --version | grep -qx 'netx 0.1.0'
+          test -s "$RUNNER_TEMP/netx/share/man/man1/netx.1.gz"
+          test -s "$RUNNER_TEMP/netx/share/bash-completion/completions/netx"
+          test -s "$RUNNER_TEMP/netx/share/doc/netx/copyright"
+
+  sanitizers:
+    name: AddressSanitizer and UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPENDENCIES
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DNETX_SANITIZE=ON -DNETX_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --timeout 300
+
+  static-analysis:
+    name: cppcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPENDENCIES cppcheck
+      - name: Export the compilation database
+        run: cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Run cppcheck
+        # useStlAlgorithm and constVariableReference are style preferences reviewed in docs/AUDIT_REPORT.md.
+        run: >
+          cppcheck --project=build/compile_commands.json --std=c++17 --inline-suppr --quiet --error-exitcode=1
+          --enable=warning,style,performance,portability
+          --suppress=missingIncludeSystem --suppress=useStlAlgorithm --suppress=constVariableReference
+          -i build
+
+  production:
+    name: Production build (tests off)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies only
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ make libcurl4-openssl-dev
+      - name: Configure
+        run: cmake -S . -B build-production -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNETX_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build-production --parallel 4
+      - name: Smoke test
+        run: |
+          ./build-production/netx --version | grep -qx 'netx 0.1.0'
+          ./build-production/netx --help | grep -q 'Usage: netx'
+          if test -e build-production/netx_cli_tests; then echo 'tests were built'; exit 1; fi
+
+  package:
+    name: Debian package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DEB: build/packages/netx-0.1.0-Linux.deb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ make libcurl4-openssl-dev dpkg-dev file lintian
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNETX_WARNINGS_AS_ERRORS=ON
+          cmake --build build --parallel 4
+      - name: Generate the package
+        run: cpack --config build/CPackConfig.cmake
+      - name: Inspect the package metadata and contents
+        run: |
+          test -f "$DEB"
+          dpkg-deb --info "$DEB"
+          dpkg-deb --contents "$DEB"
+          test "$(dpkg-deb --field "$DEB" Package)" = netx
+          test "$(dpkg-deb --field "$DEB" Version)" = 0.1.0
+          test "$(dpkg-deb --field "$DEB" Architecture)" = amd64
+          test "$(dpkg-deb --field "$DEB" Section)" = net
+          dpkg-deb --field "$DEB" Maintainer | grep -q '<.*@.*>'
+          dpkg-deb --field "$DEB" Depends | grep -q libcurl
+          for path in ./usr/bin/netx ./usr/share/man/man1/netx.1.gz ./usr/share/bash-completion/completions/netx \
+                      ./usr/share/doc/netx/copyright ./usr/share/doc/netx/changelog.gz; do
+            dpkg-deb --contents "$DEB" | awk '{print $6}' | grep -qx "$path" || { echo "missing $path"; exit 1; }
+          done
+      - name: Lintian
+        run: lintian --fail-on error --info "$DEB"
+      - name: Install with apt
+        run: sudo apt-get install -y "./$DEB"
+      - name: Run the installed command
+        run: |
+          hash -r
+          test "$(command -v netx)" = /usr/bin/netx
+          type -a netx
+          netx --version | grep -qx 'netx 0.1.0'
+          netx --help | grep -q 'Usage: netx'
+          file /usr/bin/netx | grep -q ', stripped'
+          dpkg -L netx | grep -qx /usr/share/man/man1/netx.1.gz
+          mkdir -p "$RUNNER_TEMP/deb" && dpkg-deb -x "$DEB" "$RUNNER_TEMP/deb"
+          zcat "$RUNNER_TEMP/deb/usr/share/man/man1/netx.1.gz" | grep -q '^\.TH NETX 1'
+          bash -n /usr/share/bash-completion/completions/netx
+      - name: Public internet smoke test (informational)
+        continue-on-error: true
+        run: netx diagnose safal.me
+      - name: Remove with apt
+        run: |
+          sudo apt-get remove -y netx
+          hash -r
+          if command -v netx; then echo 'netx is still on PATH'; exit 1; fi
+          if test -e /usr/bin/netx; then echo '/usr/bin/netx still exists'; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netx-0.1.0-${{ matrix.os }}-deb
+          path: build/packages/netx-0.1.0-Linux.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  ubuntu-26-04:
+    # Informational until the ubuntu:26.04 image and its packages are known to be stable on GitHub-hosted runners.
+    name: Build and test (ubuntu:26.04 container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    continue-on-error: true
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DEPENDENCIES ca-certificates dpkg-dev
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNETX_WARNINGS_AS_ERRORS=ON
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure --timeout 300
+      - name: Package, install, run, and remove
+        run: |
+          cpack --config build/CPackConfig.cmake
+          apt-get install -y ./build/packages/netx-0.1.0-Linux.deb
+          netx --version | grep -qx 'netx 0.1.0'
+          apt-get remove -y netx
+          if command -v netx; then echo 'netx is still on PATH'; exit 1; fi
