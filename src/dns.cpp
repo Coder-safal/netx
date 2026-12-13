@@ -93,7 +93,7 @@ DnsResult parse_dns_response(const unsigned char* packet, int size, int type) {
             }
             if (valid && type == ns_t_soa) {
                 if (offset + 20 != length) valid = false;
-                else for (unsigned i = 0; i < 5; ++i) text += " " + std::to_string(ns_get32(data + offset + i * 4u));
+                else for (unsigned i = 0; i < 5; ++i) text += " " + std::to_string(ns_get32(data + offset + std::size_t{i} * 4));
             } else if (offset != length) valid = false;
         }
         if (!valid) {

@@ -177,7 +177,7 @@ Result http_check(const Target& target, const Options& options) {
     int redirects = 0;
     std::string downgrade;
     while (true) {
-        const auto remaining = options.timeout * 1000 - std::chrono::duration_cast<std::chrono::milliseconds>(
+        const auto remaining = options.timeout * 1000L - std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started).count();
         if (remaining <= 0) {
             failure(result, CURLE_OPERATION_TIMEDOUT, "HTTP request timed out");
@@ -204,7 +204,10 @@ Result http_check(const Target& target, const Options& options) {
         result.details["status"] = std::to_string(status);
         if (code != CURLE_OK) {
             failure(result, code, error);
+            // The write callbacks set these flags through CURLOPT_*DATA pointers during curl_easy_perform.
+            // cppcheck-suppress knownConditionTrueFalse
             if (body.exceeded) result.summary = "Response body exceeds --max-body limit";
+            // cppcheck-suppress knownConditionTrueFalse
             if (headers.exceeded) result.summary = "Response headers exceed the 64 KiB limit";
             break;
         }
