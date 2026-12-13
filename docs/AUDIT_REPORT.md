@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-13. Audited revision: `13952fb` (`main`), before any change on
 the `fix/production-readiness` branch. Fix status for each finding is recorded in
-the last column and in [VALIDATION.md](VALIDATION.md).
+[Fix status](#fix-status) below, and test evidence in [VALIDATION.md](VALIDATION.md).
 
 ## Scope and method
 
@@ -73,6 +73,41 @@ bypass option. Proxy environment variables are ignored on purpose.
 No memory-safety defect, leak, or undefined behaviour was found by sanitizers,
 Valgrind, or review. The defects are in result classification, terminal output
 safety, CLI edge cases, packaging metadata, and CI.
+
+## Fix status
+
+Commits are on `fix/production-readiness`. "Documented" means the behaviour is
+intended for 0.1.0 and is now described in the user documentation.
+
+| Finding | Status | Commit |
+|---|---|---|
+| H1 tcp unresolvable host reported SKIPPED / exit 3 | Fixed: FAIL with a resolution hint | `097fabb` |
+| H2 CI fails on Ubuntu 22.04 (fixture truncation) | Fixed in fixtures; CI rerun pending push | `da79977` |
+| H3 terminal escape injection in text output | Fixed: control characters escaped | `7b92aef` |
+| M1 `--help` after a target exits 2 | Fixed: help anywhere exits 0 | `170f4f7` |
+| M2 HTTPS to HTTP redirect passes silently | Fixed: WARN with `downgrade` detail | `097fabb` |
+| M3 DNS failures not machine-readable | Fixed: `error_type` detail, REFUSED named | `df50c3e` |
+| M4 `ports` directory iteration can throw mid-scan | Fixed: non-throwing iteration | `c944068` |
+| M5 lintian errors in the `.deb` | Fixed: lintian reports no errors or warnings | `7515597` |
+| M6 CI lacks packaging, production, sanitizer, `-Werror`, timeouts | Fixed | `e4502ca` |
+| M7 empty option values and unreadable `--ca-file` exit 1 | Fixed: exit 2 | `170f4f7` |
+| L1 IP literal contradicting `-4`/`-6` | Fixed: exit 2 | `170f4f7` |
+| L2 `tls http://…` accepted | Fixed: exit 2 | `170f4f7` |
+| L3 empty or stale `address` detail | Fixed | `097fabb` |
+| L4 misleading header-limit message | Fixed | `097fabb` |
+| L5 empty target accepted | Fixed: exit 2 | `170f4f7` |
+| L6 `setenv` between `fork` and `exec` | Fixed: environment built before fork | `c944068` |
+| L7 misleading DNS name error | Fixed | `170f4f7` |
+| L8 no default build type | Fixed: Release by default | `7515597` |
+| L9 static-analysis findings | Fixed or marked as reviewed false positives | `df50c3e`, `170f4f7`, `2150d11` |
+| I1 IPv4-only custom resolvers | Documented | — |
+| I2 glibc resolver internals | Documented; verified on glibc 2.39 | — |
+| I3 OpenSSL backend needed for dates | Documented | — |
+| I4 unreachable expired-date branch | No change needed | — |
+| I5 no overall `diagnose` deadline | Documented | — |
+| I6 documentation drift | Fixed; `docs_consistency` test added | `e28d3c3` |
+| I7 no tags or releases | Open: waits for the maintainer's approval | — |
+| I8 public internet unverified locally | Open: non-gating CI smoke test | — |
 
 ## Findings
 
