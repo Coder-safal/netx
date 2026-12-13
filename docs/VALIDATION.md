@@ -1,46 +1,135 @@
-# Local validation — 2026-10-27
+# Validation — 2026-12-13
 
-Environment: Ubuntu 24.04 x86-64, GCC 13.3, libcurl 8.5.0. Remote CI has not
-been run; Ubuntu 22.04 is configured in the workflow but not verified locally.
+This records what was checked for v0.1.0 on branch `fix/production-readiness`,
+and how. Each item is marked:
 
-## Automated checks
+- **VERIFIED**: run and observed in this environment.
+- **NOT VERIFIED**: not run; the reason is given.
+- **BLOCKED**: could not run here; the reason and the way to run it are given.
+- **PENDING**: set up, waiting on a later step (usually CI after the push).
 
-Five CTest entries: CLI unit tests, DNS packet unit tests, executable help/version
-smoke tests, and an offline integration suite containing nine test groups.
-Release, Debug, and AddressSanitizer + UndefinedBehaviorSanitizer configurations
-are exercised. Fixtures require loopback socket access, but no internet access.
+Earlier manual comparisons from 2026-10-27 are kept at the end for reference.
 
-Integration coverage includes all nine CLI commands, invalid arguments, all nine
-DNS record types, custom resolver/compare, IPv4/IPv6 PTR, NXDOMAIN, SERVFAIL,
-missing records, DNS timeout, HTTP status errors, redirects/loops/limits, body
-limits, HTTP timeout, TCP open/refused IPv4 and IPv6 sockets, local port filters
-and established sockets, trusted/untrusted/hostname-mismatched/expired/soon-expiring
-certificates, chain output, diagnose dependency skips, short check output, ICMP
-statistics, TCP fallback, missing trace helper, and incomplete traces.
+## Environment
 
-## Manual comparisons
+Ubuntu 24.04.5 LTS container, x86-64, GCC 13.3, CMake 3.28, libcurl 8.5.0
+(OpenSSL backend), glibc 2.39, Python 3, cppcheck 2.13, clang-tidy 18,
+Valgrind, lintian. Running as root. No public internet: the system resolver
+answers NXDOMAIN for every public name. No IPv6 in the kernel (`AF_INET6` is not
+supported), so IPv6 fixtures skip here.
+
+## Build
+
+| Check | Result |
+|---|---|
+| Fresh clone, `cmake -S . -B build` defaults to Release | VERIFIED |
+| Release build, `-Wall -Wextra -Wpedantic -Werror`, every target | VERIFIED: 0 warnings |
+| Debug build, warnings as errors | VERIFIED: 0 warnings |
+| Production build, `-DBUILD_TESTING=OFF`, no test binaries built | VERIFIED |
+| AddressSanitizer + UBSan Debug build | VERIFIED: 0 warnings |
+
+## Tests
+
+`ctest --test-dir build --output-on-failure` runs six entries: `cli_unit`,
+`dns_unit`, `offline_integration`, `docs_consistency`, `cli_version`, `cli_help`.
+
+| Configuration | Result |
+|---|---|
+| Release | VERIFIED: 6 of 6 passed |
+| Debug | VERIFIED: 6 of 6 passed |
+| ASan + UBSan (leak detection on, abort on error) | VERIFIED: 6 of 6 passed |
+
+Inside those entries:
+
+- `cli_unit`: 57 assertion sites, including about 60 invalid-input cases that must
+  exit 2 with empty stdout, help after the target for every command, DNS
+  `error_type` rendering, hostile TXT escaping in text and JSON, and exit-code
+  aggregation. VERIFIED: passed.
+- `dns_unit`: 40 assertion sites over hand-built DNS packets: every record type,
+  compressed names, CNAME chains, truncated and overrunning records, every packet
+  prefix (no crash), and every `error_type`. VERIFIED: passed.
+- `offline_integration`: 22 test groups against loopback DNS, HTTP/1.1, HTTPS
+  (valid, soon-expiring, wrong-host, expired, and not-yet-valid certificates)
+  and controlled `ping`/`traceroute` helpers. Every JSON report is checked
+  against schema 1. VERIFIED: 20 passed, 2 skipped, 0 failed. The two skips are
+  `test_ipv6_http_and_tls` and `test_tcp_ipv6`, because this kernel has no
+  IPv6; they run on GitHub-hosted runners (PENDING).
+- `docs_consistency`: for each command, the options the binary accepts equal the
+  bash completion and the usage-guide table, and every option and command
+  appears in the man page and CLI spec. VERIFIED: 0 mismatches. A deliberate
+  mismatch was confirmed to fail it.
+
+No test was removed or weakened. One test expectation was corrected: DNS text
+failures go to stderr, as CLI_SPEC.md specifies.
+
+## Runtime and static analysis
+
+| Check | Result |
+|---|---|
+| Valgrind (memcheck, full leak check) on `http`, `diagnose --json`, `tcp` (open, refused, unresolvable), `ports`, `ping`, `trace`, `dns` (unreachable resolver), `tls` (plain port), a usage error | VERIFIED: no errors, no leaks |
+| JSON output of every command validated with Python `jsonschema` against `docs/json-schema-1.json`, and `exit_code` equal to the process exit | VERIFIED |
+| cppcheck 2.13 with the compilation database (`warning,style,performance,portability`) | VERIFIED: 0 findings after reviewed suppressions (`useStlAlgorithm`, `constVariableReference`, and two inline-marked false positives) |
+| clang-tidy 18 (`bugprone-*`, `performance-*`, `clang-analyzer-*`) | VERIFIED: remaining notes reviewed; none is a defect (string concatenation style, vector reservation, bounded `unsigned char` to `char` copy) |
+| Resolver with IPv6 and link-local name servers in `/etc/resolv.conf`, under ASan | VERIFIED: no memory errors |
+| `ports` while 4000 short-lived processes start and exit | VERIFIED: no failure in 60 runs |
+
+## Debian package
+
+Built from a fresh clone with the production configuration and
+`cpack --config build-production/CPackConfig.cmake`.
+
+| Check | Result |
+|---|---|
+| File name `netx-0.1.0-Linux.deb` | VERIFIED |
+| Metadata: Package netx, Version 0.1.0, Architecture amd64, Section net, Maintainer, Homepage, extended description | VERIFIED |
+| Depends: `libc6 (>= 2.38), libcurl4t64 (>= 7.63.0), libgcc-s1 (>= 3.0), libstdc++6 (>= 13.1)`; Recommends: `ca-certificates, iputils-ping, traceroute` | VERIFIED |
+| Contents: stripped `/usr/bin/netx`, `/usr/share/man/man1/netx.1.gz`, bash completion, `/usr/share/doc/netx/{copyright,changelog.gz,README.md,CLI_SPEC.md,json-schema-1.json}` | VERIFIED |
+| `lintian` | VERIFIED: no errors or warnings; two informational tags (`.comment` section, no fortified functions) |
+| `sudo apt-get install ./build/packages/netx-0.1.0-Linux.deb` | VERIFIED (as root, without `sudo`) |
+| `command -v netx` is `/usr/bin/netx`; `netx --version` prints `netx 0.1.0`; `netx --help` | VERIFIED |
+| Man page renders with `man --warnings` and no warnings | VERIFIED from the package contents. This container's dpkg excludes `/usr/share/man`, so `man netx` after installation is checked in CI instead (PENDING) |
+| Bash completion completes commands and per-command options | VERIFIED |
+| `sudo apt-get remove netx` removes the binary, completion, and docs | VERIFIED |
+| A user-local copy in `~/.local/bin` shadows `/usr/bin/netx` until removed; `type -a netx` and `hash -r` show and fix it | VERIFIED; documented in README |
+| `netx diagnose safal.me` | BLOCKED: no public DNS here (DNS step reports NXDOMAIN, exit 1). Runs as a non-gating CI step on GitHub runners (PENDING) |
+
+SHA-256 of the package built here (local build, not a release artifact):
+`817314cc835bbe37d9c21af7c0d1dc5af134ccf414dc1370e0a6183fe8fd9bba`.
+The release asset must be built by CI or rebuilt and re-hashed at release time.
+
+## Ubuntu compatibility
+
+| Release | Status |
+|---|---|
+| Ubuntu 24.04 amd64 | VERIFIED here: build, tests, package, install, run, remove |
+| Ubuntu 22.04 amd64 | PENDING: CI builds, tests, and packages it. On `main` (`13952fb`) CI failed on 22.04; the cause (HTTP/1.0 fixture bodies ended by a TLS close without close_notify, rejected by libcurl 7.81 with OpenSSL 3) is fixed in `da79977`, but that fix has not run on 22.04 yet. Not claimed compatible until CI passes |
+| Ubuntu 26.04 | NOT VERIFIED: a non-gating `ubuntu:26.04` container job is in CI; no claim is made |
+| Other distributions, architectures | NOT VERIFIED; the `.deb` targets Ubuntu 24.04 amd64 only |
+
+## Continuous integration
+
+| Check | Status |
+|---|---|
+| Workflow parses as YAML; package-job shell steps run locally under `bash -e` | VERIFIED |
+| GitHub Actions run of the updated workflow | BLOCKED: pushing to `Coder-safal/netx` was refused (HTTP 403, the Claude GitHub App has no write access to the repository). Runs once the branch is pushed |
+
+## Public internet and manual comparisons
+
+BLOCKED in this environment (no public DNS). The comparisons recorded on
+2026-10-27 below were made before the fixes on this branch and are kept for
+reference; they should be repeated before release (see the release checklist).
+
+### 2026-10-27 comparisons (previous environment)
 
 - `netx dns safal.me` and `dig safal.me A +noall +answer` returned `76.76.21.21`.
-  TTL changes between calls are expected because resolver caches count down.
-- `netx http https://safal.me` and direct `curl` both returned HTTP 200. Both
-  exposed DNS/connect/TLS/total timing; timings naturally vary between calls.
-- `netx tls safal.me` and `openssl s_client` both verified the hostname and chain.
-  The leaf certificate was valid from September 4 to December 3, 2026, issued
-  by Let's Encrypt YR2. No private keys or session data are stored in this report.
-- `netx diagnose safal.me` passed all four applicable checks. Its TCP details
-  showed working IPv4 and missing IPv6 address records.
-- Real ICMP ping and traceroute to 127.0.0.1 succeeded; controlled helper fixtures
-  separately exercise permission/missing-helper handling and TCP fallback.
+- `netx http https://safal.me` and `curl` both returned HTTP 200 with comparable
+  timing phases.
+- `netx tls safal.me` and `openssl s_client` both verified the hostname and
+  chain; the leaf was issued by Let's Encrypt YR2.
+- `netx diagnose safal.me` passed all four applicable checks.
+- Real ICMP ping and traceroute to 127.0.0.1 succeeded.
 
-A Debian package was built with CPack and inspected using dpkg-deb. Dependencies
-are calculated from linked libraries, so this Ubuntu 24.04 binary is not a
-portable binary for Ubuntu 22.04; build a package on each supported distribution.
-The package has not been installed system-wide or published.
+## Not claimed
 
-## Remaining release work
-
-The workspace lacks usable Git metadata and a GitHub remote/account setup.
-Create/push the repository, run the Ubuntu CI matrix, create release tags, and
-attach binaries before calling this a published release. Fresh VPS/nginx manual
-validation and an independent documentation review also remain outstanding.
-No external review, remote CI pass, or release publication is claimed.
+No GitHub Release, tag, APT repository, or PPA exists. No external review has
+been done. Ubuntu 22.04 and 26.04 compatibility is not claimed until CI passes.

@@ -203,6 +203,9 @@ To use only the packaged copy, remove the user-local one with
 - [Requirements](REQUIREMENTS.md)
 - [Architecture](ARCHITECTURE.md)
 - [JSON schema 1](docs/json-schema-1.json)
-- [Validation and remaining release work](docs/VALIDATION.md)
+- [Validation: what was verified and how](docs/VALIDATION.md)
+- [Engineering audit for v0.1.0](docs/AUDIT_REPORT.md)
+- [v0.1.0 release checklist](docs/RELEASE_CHECKLIST.md)
+- [v0.1.0 release notes (draft)](docs/RELEASE_NOTES_v0.1.0.md)
 
 Licensed under the [MIT License](LICENSE).
