@@ -70,7 +70,7 @@ int main() {
             expect(options.type == "A", "DNS defaults to A");
             expect(options.server.empty(), "DNS defaults to system resolver");
             expect(options.timeout_seconds == 2, "DNS default timeout");
-            return netx::DnsResult{{{"76.76.21.21", 60}}, "", 1.25};
+            return netx::DnsResult{{{"76.76.21.21", 60}}, "", 1.25, ""};
         };
         expect(netx::run_cli({"dns", "safal.me"}, output, errors, resolver) == 0,
                "DNS command succeeds");
@@ -86,7 +86,7 @@ int main() {
             expect(options.type == "AAAA", "DNS receives requested type");
             expect(options.server == "127.0.0.1", "DNS receives server");
             expect(options.timeout_seconds == 1, "DNS receives timeout");
-            return netx::DnsResult{{}, "NXDOMAIN: domain does not exist", 1};
+            return netx::DnsResult{{}, "NXDOMAIN: domain does not exist", 1, "nxdomain"};
         };
         expect(netx::run_cli({"dns", "missing.test", "--type", "AAAA", "--server",
                              "127.0.0.1", "--timeout", "1"}, output, errors, resolver) == 1,
@@ -98,7 +98,7 @@ int main() {
         std::ostringstream output, errors;
         const auto resolver = [&](const netx::DnsOptions& options) {
             expect(options.host == "_dmarc.safal.me", "DNS accepts underscore labels");
-            return netx::DnsResult{{{"\"v=DMARC1\"", 60}}, "", 1};
+            return netx::DnsResult{{{"\"v=DMARC1\"", 60}}, "", 1, ""};
         };
         expect(netx::run_cli({"dns", "_dmarc.safal.me", "--type", "TXT"}, output, errors, resolver) == 0,
                "underscore TXT lookup succeeds");
@@ -121,7 +121,7 @@ int main() {
     {
         std::ostringstream output, errors;
         const auto resolver = [&](const netx::DnsOptions&) {
-            return netx::DnsResult{{{"caf\xc3\xa9 \xf0\x9f\x8c\x90 bad\xff", 60}}, "", 1};
+            return netx::DnsResult{{{"caf\xc3\xa9 \xf0\x9f\x8c\x90 bad\xff", 60}}, "", 1, ""};
         };
         expect(netx::run_cli({"dns", "safal.me", "--type", "TXT", "--json"}, output, errors, resolver) == 0,
                "UTF-8 TXT lookup succeeds");
@@ -131,7 +131,7 @@ int main() {
     {
         std::ostringstream output, errors;
         const auto resolver = [&](const netx::DnsOptions& options) {
-            return netx::DnsResult{{}, options.type == "A" ? "A-failure" : "AAAA-failure", 1};
+            return netx::DnsResult{{}, options.type == "A" ? "A-failure" : "AAAA-failure", 1, "internal"};
         };
         expect(netx::run_cli({"diagnose", "missing.invalid", "--json"}, output, errors, resolver) == 1,
                "diagnose fails when DNS fails");
@@ -234,7 +234,7 @@ int main() {
     // Remote data cannot inject terminal control sequences into text reports; JSON escapes them.
     {
         const std::string hostile = "ok\x1b[2J\x1b]0;title\x07 \x7f \xc2\x9b" "31m caf\xc3\xa9 bad\xff";
-        const auto resolver = [&](const netx::DnsOptions&) { return netx::DnsResult{{{hostile, 60}}, "", 1}; };
+        const auto resolver = [&](const netx::DnsOptions&) { return netx::DnsResult{{{hostile, 60}}, "", 1, ""}; };
         std::ostringstream text, errors;
         expect(netx::run_cli({"dns", "safal.me", "--type", "TXT"}, text, errors, resolver) == 0, "hostile TXT succeeds");
         const auto out = text.str();

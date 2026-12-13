@@ -1,0 +1,6 @@
+netx (0.1.0) unstable; urgency=medium
+
+  * Initial release: dns, http, tls, diagnose, check, tcp, ports, ping and
+    trace commands with text and JSON (schema 1) reports.
+
+ -- Safal Bhattarai <safalbhattarai775@gmail.com>  Sun, 13 Dec 2026 00:00:00 +0000
