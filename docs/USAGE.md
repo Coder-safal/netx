@@ -52,8 +52,12 @@ netx COMMAND --help
 ```
 
 - Options can go before or after the target: `netx dns --type MX example.com` works.
-- Each option can be given only once. Unknown or repeated options are rejected
-  with exit code 2.
+- Write an option and its value as two arguments: `--timeout 5`, not `--timeout=5`.
+- Each option can be given only once. Unknown, repeated, or empty options are
+  rejected with exit code 2.
+- `--help` or `-h` anywhere after the command prints that command's help and exits 0,
+  for example `netx dns example.com --help`. An invalid argument before it is still
+  reported with exit code 2.
 - Running `netx` with no arguments prints help.
 
 ### Targets
@@ -69,6 +73,11 @@ netx COMMAND --help
 
 `dns` is different: it takes a plain DNS name or IP address, never a URL, and IPv6
 addresses are written without brackets.
+
+Hostnames must have labels of 1 to 63 characters and at most 253 characters in
+total. `tls` needs an HTTPS target: `host`, `host:port`, or an `https://` URL. An IP
+address target cannot be combined with the other family's flag, so
+`netx tcp 192.0.2.10 -6` is a usage error.
 
 Only `http://` and `https://` URLs are accepted, and URLs containing a username or
 password are rejected. HTTP checks connect directly and ignore `http_proxy` /
@@ -89,7 +98,7 @@ password are rejected. HTTP checks connect directly and ignore `http_proxy` /
 | `--compare IPV4,IPV4,…` | ✔ | | | | | | | | |
 | `--max-redirects N` | | ✔ | | ✔ | ✔ | | | | |
 | `--max-body BYTES` | | ✔ | | ✔ | ✔ | | | | |
-| `--ca-file PATH` | | ✔ | ✔ | ✔ | ✔ | | | | |
+| `--ca-file PATH` (must be a readable file) | | ✔ | ✔ | ✔ | ✔ | | | | |
 | `--chain` | | | ✔ | ✔ | ✔ | | | | |
 | `--deployment` | | | | ✔ | ✔ | | | | |
 | `--ports P1,P2,…` | | | | | | ✔ | | | |
@@ -157,14 +166,21 @@ PASS DNS: example.com (A)
 
 **Results**
 - **PASS**: at least one record of the requested type was returned.
-- **FAIL**: the reason is spelled out:
-  - `NXDOMAIN`: the domain does not exist.
-  - `SERVFAIL`: the resolver failed.
-  - `No records of the requested type`: the name exists but has no record of that
-    type.
-  - `DNS timeout`
-  - `resolver unavailable`
-  - `Malformed …`: the response was invalid.
+- **FAIL**: the reason is spelled out in the summary, and the `error_type` detail
+  names it for scripts:
+
+  | `error_type` | Meaning |
+  |---|---|
+  | `nxdomain` | The domain does not exist |
+  | `no_records` | The name exists but has no record of the requested type |
+  | `servfail` | The resolver failed to answer |
+  | `refused` | The resolver refused the query |
+  | `server_error` | Another resolver error code |
+  | `timeout` | No answer before `--timeout` |
+  | `unavailable` | No resolver could be reached |
+  | `truncated` | The answer did not fit and could not be retried |
+  | `malformed` | The response was invalid |
+  | `internal` | netx could not build or send the query |
 - In text mode, a failed DNS lookup is printed to **stderr**. With `--json` it
   goes to stdout like every other result.
 
@@ -212,15 +228,19 @@ PASS HTTP: HTTP 200 from https://example.com/
 
 **Results**
 - **PASS**: the final response is below 400.
+- **WARN**: an `https://` request was redirected to a plain `http://` URL and the
+  final response is below 400. The `downgrade` detail shows the hop.
 - **FAIL**:
   - the status is 400 or higher;
   - a redirect loops, or there are more redirects than `--max-redirects`;
-  - a response body is larger than `--max-body`;
+  - a redirect points to a non-HTTP scheme or to a URL with a username or password;
+  - a response body is larger than `--max-body`, or its headers exceed 64 KiB;
   - TLS verification fails, the connection fails, or the request times out.
 
 **Good to know**
 - Redirects with status 301, 302, 303, 307, and 308 are followed, but only to
-  `http`/`https` URLs.
+  `http`/`https` URLs. A 3xx response without a `Location` header is the final
+  response.
 - `dns`, `connect`, `tls`, and `first_byte` describe the last request in the
   chain. `total` covers the whole chain.
 - Certificates are always verified. There is no option to skip verification; use
@@ -335,8 +355,11 @@ netx tcp '[2001:db8::10]' --ports 443 -6
 
 Each port produces a `TCP/IPv4` and a `TCP/IPv6` result:
 - **PASS**: connected.
-- **SKIPPED**: the host has no address in that family, for example no AAAA record.
-- **FAIL**: connection refused, timed out, or unreachable.
+- **SKIPPED**: the host has no address in that family, for example no AAAA record,
+  while the other family has one.
+- **FAIL**: connection refused, timed out, or unreachable. When the name has no
+  address in any family that was tried, each result FAILs with `Could not resolve
+  HOST` (or `No IPv4 address for HOST` with `-4`), so a typo cannot look like a warning.
 
 ## ports
 
@@ -386,7 +409,8 @@ Details include `latency_min_ms`, `latency_mean_ms`, `latency_max_ms`,
 
 - **PASS**: all replies received.
 - **WARN**: some packets lost.
-- **FAIL**: no replies.
+- **FAIL**: no replies, `ping` failed, or the run exceeded its overall deadline.
+  With TCP fallback, FAIL means no TCP connection succeeded.
 
 **TCP fallback:** if `ping` is not installed or ICMP is not permitted, netx times
 TCP connections to the target port instead (443 by default, or `--port`). It
@@ -410,7 +434,7 @@ netx trace example.com --max-hops 30 --timeout 1   # faster on paths that filter
 - **WARN**: the destination was not reached within `--max-hops`, or some hops did
   not answer (`*`). Many routers drop probes, so WARN is common and does not mean
   the host is down.
-- **FAIL**: `traceroute` failed or ran out of time.
+- **FAIL**: `traceroute` failed, or the run exceeded its overall deadline.
 - **SKIPPED**: `traceroute` is not installed or is not permitted.
 
 The full hop list is in the `hops` detail.
@@ -421,6 +445,10 @@ The full hop list is in the `hops` detail.
 
 Every check prints one line in the form `STATUS CHECK: summary`, followed by
 details and sometimes `Hint:` lines that suggest what to check next.
+
+Text output never passes terminal control characters through. Data from the
+network, such as a TXT record, shows them as escapes like `\x1b`, and invalid UTF-8
+appears as `�`. JSON output keeps the exact text, encoded by JSON's own escaping.
 
 | Status | Meaning |
 |---|---|
@@ -492,6 +520,15 @@ These are usage errors. They exit with code 2 and print to stderr.
 | `unknown option for COMMAND: X` | That command does not support the option. See the [support table](#option-support-by-command) |
 | `repeated option: X` | Each option can be given only once |
 | `missing value for X` | The option needs a value, e.g. `--timeout 5` |
+| `empty value for X` / `empty argument` | An empty string such as `--timeout ""` was given |
+| `write --X VALUE as two arguments, not --X=VALUE` | Use `--timeout 5`, not `--timeout=5` |
+| `expected one target` | Only one host or URL is allowed |
+| `unsupported --type; use A, AAAA, …` | Use one of the listed record types |
+| `invalid DNS name: …` | `dns` names use letters, digits, hyphens, and underscores, labels of 1–63 characters, 253 characters in total |
+| `invalid hostname: labels must be 1 to 63 characters…` | The host part of the target is too long |
+| `tls expects HOST[:PORT] or an https:// URL, not an http:// URL` | Plain HTTP has no TLS. Use `netx http` |
+| `the target is an IPv4 address, which conflicts with -6` | Drop `-6`, or use an IPv6 target |
+| `cannot read --ca-file PATH` | The file does not exist, is not a regular file, or is not readable |
 | `--timeout must be an integer from 1 to 30` | Values are whole numbers without units: `5`, not `5s` |
 | `expected a DNS hostname or IP address, not a URL` | `dns` takes `example.com`, not `https://example.com` |
 | `--server requires an IPv4 address…` | Use an IPv4 address such as `1.1.1.1` or `1.1.1.1:53` |

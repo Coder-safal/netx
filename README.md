@@ -1,8 +1,9 @@
 # netx
 
 C++17 network diagnostics for Linux. The current development version is **0.1.0**.
-All nine commands below are implemented. Release publishing and cross-Ubuntu
-verification remain pending; see [validation notes](docs/VALIDATION.md).
+All nine commands below are implemented. The v0.1.0 release has not been
+published yet; see [validation notes](docs/VALIDATION.md) for what has been
+verified and the [release checklist](docs/RELEASE_CHECKLIST.md) for what remains.
 
 📖 **[Usage guide](docs/USAGE.md)**: every command, which options each one supports,
 sample output, and exit codes. Jump to the
@@ -17,10 +18,10 @@ Install the `.deb` package to run `netx` from any directory without compiling it
 The current package targets Ubuntu 24.04 on x86-64/amd64; other distributions,
 Ubuntu versions, and architectures need their own builds.
 
-**The download commands below require the `v0.1.0` GitHub Release and its `.deb`
-asset to be published first.** A public latest release could not be verified
-when these instructions were added. If the download returns 404, use the local
-package or source installation instructions below.
+**The download commands below work only after the `v0.1.0` GitHub Release and
+its `.deb` asset are published. That has not happened yet:** the repository had
+no tags or releases on 2026-12-13. Until then the download returns 404; build the
+package locally or install from source as described below.
 
 ```sh
 sudo apt-get update
@@ -44,8 +45,8 @@ For the system ping and route-probing helpers, also install:
 sudo apt-get install iputils-ping traceroute
 ```
 
-If you already have this project and its built package, install it directly from
-the project directory; no GitHub Release is required:
+If you built the package yourself (see [Build a Debian package](#build-a-debian-package)),
+install it directly from the project directory; no GitHub Release is required:
 
 ```sh
 sudo apt-get install ./build/packages/netx-0.1.0-Linux.deb
@@ -70,7 +71,7 @@ The `./` tells APT to install a local file and resolve its dependencies.
 ## Build and test
 
 To compile from source instead, install the build dependencies, clone the
-repository, and build on Ubuntu:
+repository, and build. This is checked on Ubuntu 24.04 and, in CI, on 22.04:
 
 ```sh
 sudo apt-get update
@@ -86,6 +87,11 @@ Tests use loopback DNS, HTTP, and TLS servers and do not need internet access.
 The test environment must permit local socket creation. Production builds can
 use `-DBUILD_TESTING=OFF` to omit Python and test fixtures. If you already have
 the source checkout, skip `git clone` and run the CMake commands from its directory.
+
+Without `-DCMAKE_BUILD_TYPE`, single-configuration builds default to `Release`.
+Two developer options are available: `-DNETX_WARNINGS_AS_ERRORS=ON` (used by CI)
+and `-DNETX_SANITIZE=ON` for AddressSanitizer and UndefinedBehaviorSanitizer,
+normally with `-DCMAKE_BUILD_TYPE=Debug`.
 
 ## Commands you can run
 
@@ -119,7 +125,8 @@ plaintext HTTP. Bracket IPv6 targets, for example `tcp '[::1]' --ports 443 -6`.
 Network failures and missing DNS record types are reported with reasons, not
 as usage errors. IPv4 and IPv6 can have different outcomes.
 
-Each command accepts `--json`. Most network commands accept `--timeout 1..30`;
+Each command accepts `--json`, and `--help` anywhere after the command. Write an
+option and its value as two arguments (`--timeout 5`). Most network commands accept `--timeout 1..30`;
 DNS defaults to 2 seconds per resolver attempt, others to 5 seconds per network
 step. Ping and trace apply the timeout to each probe. A diagnosis can therefore
 last longer than one timeout interval. HTTP's timeout covers the whole redirect
@@ -135,8 +142,10 @@ Trace uses `traceroute` and reports SKIPPED when it is missing or forbidden.
 
 TLS always verifies hostname and trust. Use `--ca-file PATH` for a private CA;
 there is no insecure verification bypass. Certificates expiring within 30 days
-warn; invalid/expired certificates fail. HTTP(S) checks connect directly and
-ignore proxy environment variables, so they measure the target itself.
+warn; invalid/expired certificates fail. An HTTPS URL that redirects to plain
+HTTP warns. HTTP(S) checks connect directly and ignore proxy environment
+variables, so they measure the target itself. Text output escapes terminal
+control characters received from the network.
 
 ## Install or update from source
 
@@ -155,17 +164,37 @@ To load the completion in the current shell:
 source completions/netx.bash
 ```
 
-Build a Debian package from the project directory (requires Debian packaging
-tools):
+## Build a Debian package
+
+CPack needs `dpkg-shlibdeps` from `dpkg-dev` to work out the runtime library
+dependencies. From the project directory, after the build above:
 
 ```sh
-cpack --config build/CPackConfig.cmake -G DEB -B build/packages
+sudo apt-get install dpkg-dev
+cpack --config build/CPackConfig.cmake
 sudo apt-get install ./build/packages/netx-0.1.0-Linux.deb
 ```
 
-If you previously installed a user-local build, `command -v netx` shows which
-copy your shell runs. `~/.local/bin/netx` may take precedence over the packaged
-`/usr/bin/netx`; use `/usr/bin/netx --version` to check the packaged copy directly.
+The package installs `/usr/bin/netx`, the `netx(1)` man page, bash completion,
+and the documentation and copyright file under `/usr/share/doc/netx`. It
+recommends `ca-certificates`, `iputils-ping`, and `traceroute`. Dependencies are
+taken from the build machine, so build the package on the Ubuntu release you
+install it on; a package built on 24.04 needs glibc 2.38 or newer.
+
+### Which netx am I running?
+
+If you also installed a user-local build, `~/.local/bin` usually comes before
+`/usr/bin` in `PATH`, so the shell keeps running that copy after you install the
+package. Check every copy and refresh the shell's command cache:
+
+```sh
+type -a netx          # every netx on PATH, in the order the shell tries them
+hash -r               # forget the cached location after installing or removing
+/usr/bin/netx --version
+```
+
+To use only the packaged copy, remove the user-local one with
+`rm ~/.local/bin/netx` (and its man page and completion under `~/.local/share`).
 
 ## Project documents
 

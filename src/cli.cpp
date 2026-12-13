@@ -30,7 +30,8 @@ constexpr std::string_view help =
     "  ports          Local listening TCP and bound UDP sockets\n"
     "  ping HOST      ICMP latency/loss/jitter, with TCP fallback\n"
     "  trace HOST     Route probes using traceroute\n\n"
-    "Shared: --json --timeout SECONDS (1..30; default 5, dns 2) -4 -6\n"
+    "Shared: --json; --timeout SECONDS (1..30; default 5, dns 2; not ports)\n"
+    "        -4/--ipv4, -6/--ipv6 (all commands except dns)\n"
     "DNS: --type A|AAAA|CNAME|MX|NS|TXT|SOA|CAA|PTR\n"
     "     --server IPV4[:PORT] --compare IPV4,IPV4\n"
     "HTTP/diagnose/check: --max-redirects N --max-body BYTES --ca-file PATH\n"
@@ -40,7 +41,9 @@ constexpr std::string_view help =
     "Ping: --count N --port N\n"
     "Trace: --max-hops N\n"
     "Diagnose/check: --deployment (same full deployment checks)\n"
-    "Help: -h, --help; version: -V, --version\n";
+    "Help: -h, --help (anywhere); version: -V, --version\n\n"
+    "Exit status: 0 pass, 1 check failed, 2 usage or internal error,\n"
+    "             3 warning or skipped check\n";
 
 int integer(std::string_view value, int minimum, int maximum, const std::string& name) {
     int result = 0;

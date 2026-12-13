@@ -10,11 +10,15 @@ reports and predictable command exits.
 The current 0.1.0 development build provides `dns`, `http`, `tls`, `diagnose`,
 `check`, `tcp`, `ports`, `ping`, and `trace`, with shared text/JSON reports.
 Additional diagnostic commands were included at the user's request. Publishing,
-remote CI verification, and external documentation review remain release tasks.
+remote CI verification, and external documentation review remain release tasks;
+see docs/RELEASE_CHECKLIST.md.
 
 ## 3. Platform
 
-Target Ubuntu 22.04 and 24.04, initially on x86-64. Core checks must run without
+The primary target is Ubuntu 24.04 on x86-64 (amd64), which is what the release
+`.deb` is built for. The source must also build and pass its tests on Ubuntu
+22.04 (checked in CI). Ubuntu 26.04 is tried in a non-gating CI container job and
+is not a supported target until that job passes. Core checks must run without
 root. Privileged checks introduced later must explain missing permissions.
 
 ## 4. Language and build
@@ -28,11 +32,12 @@ On Ubuntu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake python3 openssl
+sudo apt-get install build-essential cmake python3 openssl dpkg-dev
 ```
 
-Git is needed for source control. Ninja is optional. CI builds with the platform
-compiler and Make in both Debug and Release configurations.
+Git is needed for source control. Ninja is optional. `dpkg-dev` is needed only to
+build the Debian package. CI builds with the platform compiler and Make in both
+Debug and Release configurations, with warnings treated as errors.
 
 ## 6. Libraries
 
@@ -69,10 +74,11 @@ standard diagnostic tools before the first network release.
 
 ## 10. Distribution
 
-Use the MIT license. Create the GitHub repository, push the source, and enable
-the included workflow. Tag each completed release. Attach a Linux executable to
-the v0.1.0 GitHub Release. Publishing requires an available repository and an
-authenticated account; local build success does not establish published status.
+Use the MIT license. Push the source and enable the included workflow. Tag
+each completed release. Attach `netx-0.1.0-Linux.deb`, built on Ubuntu 24.04
+amd64, to the v0.1.0 GitHub Release. Publishing requires an available repository,
+an authenticated account, and the maintainer's approval; local build success does
+not establish published status.
 
 ## 11. Version 0.1 acceptance criteria
 
@@ -89,4 +95,4 @@ authenticated account; local build success does not establish published status.
 - Exit codes 0, 1, 2, and 3 follow CLI_SPEC.md, and network operations time out.
 - Offline tests cover each command, failure classification, and dependency skips.
 - Manual comparisons against `dig`, `curl`, and `openssl s_client` are recorded.
-- Ubuntu CI passes and a versioned Linux binary is ready for the v0.1.0 release.
+- Ubuntu CI passes and `netx-0.1.0-Linux.deb` is ready for the v0.1.0 release.

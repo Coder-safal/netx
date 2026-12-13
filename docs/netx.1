@@ -1,47 +1,310 @@
-.TH NETX 1 "October 2026" "netx" "User Commands"
+.TH NETX 1 "December 2026" "netx 0.1.0" "User Commands"
+.nh
 .SH NAME
 netx \- Linux network diagnostics
 .SH SYNOPSIS
 .B netx
-.I COMMAND
-.RI [ TARGET ]
-.RI [ OPTIONS ]
+.RB [ \-\-help " | " \-\-version ]
+.br
+.B netx dns
+.I HOST
+.RB [ \-\-type
+.IR TYPE ]
+.RB [ \-\-server
+.IR IPV4 [: PORT "] | " \fB\-\-compare\fR " " IPV4 , IPV4 ...]
+.br
+.B netx http
+.I URL
+.RB [ \-\-max\-redirects
+.IR N ]
+.RB [ \-\-max\-body
+.IR BYTES ]
+.RB [ \-\-ca\-file
+.IR PATH ]
+.br
+.B netx tls
+.IR HOST [: PORT ]
+.RB [ \-\-chain ]
+.RB [ \-\-ca\-file
+.IR PATH ]
+.br
+.B netx diagnose
+.I HOST_OR_URL
+.RB [ \-\-deployment ]
+.RB [ \-\-chain ]
+.RB [ \-\-ca\-file
+.IR PATH ]
+.RB [ \-\-max\-redirects
+.IR N ]
+.RB [ \-\-max\-body
+.IR BYTES ]
+.br
+.B netx check
+.I HOST_OR_URL
+[same options as
+.BR diagnose ]
+.br
+.B netx tcp
+.I HOST
+.RB [ \-\-ports
+.IR PORT , PORT ...]
+.br
+.B netx ports
+.RB [ \-\-established ]
+.RB [ \-\-port
+.IR PORT ]
+.br
+.B netx ping
+.I HOST
+.RB [ \-\-count
+.IR N ]
+.RB [ \-\-port
+.IR PORT ]
+.br
+.B netx trace
+.I HOST
+.RB [ \-\-max\-hops
+.IR N ]
 .SH DESCRIPTION
-Commands: dns, http, tls, diagnose, check, tcp, ports, ping, trace.
-Use netx COMMAND --help for syntax. Bare hostnames default to HTTPS port 443.
-Use an explicit http:// URL for plaintext HTTP. IPv6 targets must be bracketed.
+.B netx
+checks DNS records, HTTP endpoints, TLS certificates, TCP connectivity, local
+listening sockets, ICMP reachability, and routes. Every check reports PASS, WARN,
+FAIL, or SKIPPED, as readable text or as a JSON document (schema 1).
+.PP
+Bare hostnames mean HTTPS on port 443. Use an explicit
+.B http://
+URL for plaintext HTTP. IPv6 targets must be bracketed, as in
+.BR [::1]:8443 ,
+except for
+.BR dns ,
+which takes a plain DNS name or IP address and never a URL.
+Options may come before or after the target. Each option is given at most once,
+and its value is a separate argument
+.RB ( "\-\-timeout 5" ,
+not
+.BR \-\-timeout=5 ).
+.PP
+Every command accepts
+.B \-\-json
+and
+.BR \-\-help ;
+OPTIONS says which also accept
+.BR \-\-timeout ,
+.BR \-4 ,
+and
+.BR \-6 .
+.SH COMMANDS
+.TP
+.BI dns " HOST"
+Look up A (default), AAAA, CNAME, MX, NS, TXT, SOA, CAA, or PTR records and show
+each record's data and TTL. PTR accepts an IPv4 or IPv6 address. A failed lookup
+FAILs with an
+.B error_type
+detail:
+.BR nxdomain ,
+.BR no_records ,
+.BR servfail ,
+.BR refused ,
+.BR server_error ,
+.BR timeout ,
+.BR unavailable ,
+.BR truncated ,
+.BR malformed ,
+or
+.BR internal .
+In text mode a failed lookup is written to standard error.
+.TP
+.BI http " URL"
+Send a GET request and report the status, redirect chain, body size, remote
+address, and DNS, connect, TLS, first-byte, and total timings. Status 400 or
+higher, redirect loops, too many redirects, redirects to other schemes or to URLs
+with credentials, bodies over the limit, and headers over 64 KiB fail. A redirect
+from https:// to http:// gives WARN with a
+.B downgrade
+detail. Bodies are discarded.
+.TP
+.BI tls " HOST\fR[\fP:PORT\fR]\fP"
+Perform a verified TLS handshake and report the leaf certificate's subject,
+issuer, validity dates, and days left. Untrusted, mismatched, expired, or
+not-yet-valid certificates fail; expiry within 30 days warns.
+.B http://
+targets are rejected.
+.TP
+.BI diagnose " HOST_OR_URL"
+Run DNS, TCP, TLS, HTTP, and a conclusion in order. Steps whose prerequisite
+failed are SKIPPED. TLS for an http:// URL is SKIPPED as not applicable and does
+not affect the exit status. Each step has its own timeout.
+.TP
+.BI check " HOST_OR_URL"
+The same checks and exit status as
+.BR diagnose ,
+with one line per step in text mode.
+.TP
+.BI tcp " HOST"
+Connect over IPv4 and IPv6 separately to each port. A family without an address
+is SKIPPED while the other family has one; if no attempted family has an address,
+the results fail.
+.TP
+.B ports
+List local listening TCP and bound UDP sockets from
+.IR /proc/net ,
+with owning programs where
+.I /proc/PID/fd
+is readable. Takes no target.
+.TP
+.BI ping " HOST"
+Measure latency, loss, and jitter with the system
+.BR ping (8).
+Partial loss warns; no replies fail. If ping is missing or not permitted, TCP
+connection times to the target port (or
+.BR \-\-port )
+are reported as WARN instead.
+.TP
+.BI trace " HOST"
+Probe the route with the system
+.BR traceroute (8),
+one probe per hop. Incomplete or partly unanswered routes warn; a missing or
+forbidden helper is SKIPPED; helper failure or the overall deadline fails.
 .SH OPTIONS
 .TP
-.B --json
-Print a schema-1 JSON report.
+.B \-\-json
+Print a JSON report (schema 1) on standard output, including for failures.
 .TP
-.B --timeout SECONDS
-Timeout per step/probe (1 through 30). DNS defaults to 2 seconds per resolver
-attempt; other network steps default to 5. HTTP bounds the whole redirect chain.
+.BI \-\-timeout " SECONDS"
+1 to 30. Default 2 per resolver attempt for
+.BR dns ,
+5 otherwise. It covers the whole redirect chain for
+.BR http ,
+each connection for
+.BR tcp ,
+each probe or hop for
+.B ping
+and
+.BR trace ,
+and each step for
+.B diagnose
+and
+.BR check .
+Not accepted by
+.BR ports .
 .TP
-.B -4, -6
-Select an address family (except DNS, which uses --type A or AAAA).
+.BR \-4 ", " \-\-ipv4 ", " \-6 ", " \-\-ipv6
+Use only that address family. Not accepted by
+.BR dns ;
+use
+.B \-\-type A
+or
+.BR AAAA .
 .TP
-.B --help, --version
-Display help or version.
+.BI \-\-type " TYPE"
+DNS record type.
+.TP
+.BI \-\-server " IPV4\fR[\fP:PORT\fR]\fP"
+Query this IPv4 resolver instead of the system resolver.
+.TP
+.BI \-\-compare " IPV4\fR,\fPIPV4\fR...\fP"
+Query up to 32 IPv4 resolvers and report each separately.
+.TP
+.BI \-\-max\-redirects " N"
+0 to 50, default 10.
+.TP
+.BI \-\-max\-body " BYTES"
+1 to 104857600 per response, default 1048576.
+.TP
+.BI \-\-ca\-file " PATH"
+Trust the PEM certificates in this file instead of the default CA bundle.
+Verification is always on; there is no option to skip
+it. The path must be a readable regular file.
+.TP
+.B \-\-chain
+Also show the certificates the server sends.
+.TP
+.B \-\-deployment
+Accepted by
+.B diagnose
+and
+.B check
+to name the default full deployment check.
+.TP
+.BI \-\-ports " PORT\fR,\fPPORT\fR...\fP"
+Up to 32 ports, 1 to 65535. Default: the target's port.
+.TP
+.BI \-\-port " PORT"
+For
+.BR ports ,
+show only this local port. For
+.BR ping ,
+the TCP fallback port.
+.TP
+.B \-\-established
+For
+.BR ports ,
+show established TCP connections instead of listeners.
+.TP
+.BI \-\-count " N"
+Ping packets, 1 to 20, default 4.
+.TP
+.BI \-\-max\-hops " N"
+Trace hops, 1 to 64, default 16.
+.TP
+.BR \-h ", " \-\-help
+Print help and exit 0. Accepted anywhere after a command.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit 0.
+.SH EXIT STATUS
+.TP
+.B 0
+Every applicable check passed.
+.TP
+.B 1
+At least one check failed.
+.TP
+.B 2
+Invalid usage or an internal error; the message is on standard error.
+.TP
+.B 3
+No failure, but at least one WARN or SKIPPED result. TLS skipped for a plain
+HTTP URL is not applicable and does not count.
+.SH ENVIRONMENT
+HTTP and TLS checks ignore
+.BR http_proxy ,
+.BR https_proxy ,
+and similar variables and connect directly. Helpers run with
+.BR LC_ALL=C .
+.SH FILES
+.TP
+.I /etc/resolv.conf
+System resolver configuration used when
+.B \-\-server
+and
+.B \-\-compare
+are absent.
+.TP
+.I /proc/net/tcp\fR, \fP/proc/net/tcp6\fR, \fP/proc/net/udp\fR, \fP/proc/net/udp6
+Socket tables read by
+.BR ports .
+.SH NOTES
+Text output escapes terminal control characters received from the network.
+No command needs root; without it,
+.B ports
+may not see every socket owner.
 .SH EXAMPLES
 .nf
-netx dns safal.me --type MX
-netx http https://safal.me
-netx tls safal.me --chain
-netx diagnose safal.me --json
-netx tcp safal.me --ports 80,443
-netx ports --port 443
-netx ping safal.me --count 4
-netx trace safal.me --timeout 1
+netx dns example.com \-\-type MX
+netx dns example.com \-\-compare 1.1.1.1,8.8.8.8
+netx http https://example.com
+netx tls example.com \-\-chain
+netx diagnose example.com \-\-json
+netx check http://localhost:8080/health
+netx tcp example.com \-\-ports 80,443
+netx ports \-\-port 443
+netx ping example.com \-\-count 4
+netx trace example.com \-\-timeout 1
 .fi
-.SH EXIT STATUS
-0: all checks pass. 1: a check failed. 2: usage or internal error.
-3: warnings or skipped checks without a failure. TLS skipped for a plain HTTP
-URL is not applicable and does not count.
-.SH NOTES
-TLS verifies hostname and trust. Use --ca-file for private CAs.
-HTTP(S) checks ignore proxy environment variables and connect directly.
-Ping and trace use system helpers. Missing or forbidden ICMP uses TCP fallback;
-missing or forbidden traceroute reports SKIPPED. Full options and behavior are
-documented in CLI_SPEC.md distributed with the source.
+.SH SEE ALSO
+.BR ping (8),
+.BR traceroute (8),
+.BR resolv.conf (5)
+.PP
+https://github.com/Coder-safal/netx
