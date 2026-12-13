@@ -34,6 +34,14 @@ Process run(const std::vector<std::string>& command, int timeout_seconds) {
     std::vector<char*> arguments;
     for (const auto& argument : command) arguments.push_back(const_cast<char*>(argument.c_str()));
     arguments.push_back(nullptr);
+    // Build the helper environment before fork so the child does not allocate or modify the environment. LC_ALL=C keeps
+    // helper output parseable regardless of the user's locale.
+    std::vector<std::string> environment_storage{"LC_ALL=C"};
+    for (char** entry = environ; entry && *entry; ++entry)
+        if (std::strncmp(*entry, "LC_ALL=", 7) != 0) environment_storage.emplace_back(*entry);
+    std::vector<char*> environment;
+    for (auto& entry : environment_storage) environment.push_back(entry.data());
+    environment.push_back(nullptr);
     const auto child = fork();
     if (child < 0) {
         close(pipes[0]); close(pipes[1]);
@@ -44,8 +52,7 @@ Process run(const std::vector<std::string>& command, int timeout_seconds) {
         dup2(pipes[1], STDOUT_FILENO);
         dup2(pipes[1], STDERR_FILENO);
         close(pipes[0]); close(pipes[1]);
-        setenv("LC_ALL", "C", 1);
-        execvp(arguments[0], arguments.data());
+        execvpe(arguments[0], arguments.data(), environment.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
     close(pipes[1]);
@@ -114,19 +121,22 @@ Result ports_check(const Options& options) {
     const auto start = std::chrono::steady_clock::now();
     std::unordered_map<std::string, std::string> owners;
     bool denied = false;
+    // Processes can exit while /proc is scanned, so every filesystem step uses the non-throwing overloads: a
+    // vanished process is skipped instead of aborting the whole report.
     std::error_code error;
-    for (const auto& process : std::filesystem::directory_iterator("/proc", error)) {
-        const auto pid = process.path().filename().string();
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator process("/proc", error); !error && process != end; process.increment(error)) {
+        const auto pid = process->path().filename().string();
         if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
-        std::ifstream name_file(process.path() / "comm");
+        std::ifstream name_file(process->path() / "comm");
         std::string name;
         std::getline(name_file, name);
         std::error_code fd_error;
-        auto descriptors = std::filesystem::directory_iterator(process.path() / "fd", fd_error);
+        std::filesystem::directory_iterator descriptor(process->path() / "fd", fd_error);
         if (fd_error == std::errc::permission_denied) denied = true;
-        for (const auto& descriptor : descriptors) {
+        for (; !fd_error && descriptor != end; descriptor.increment(fd_error)) {
             std::error_code link_error;
-            const auto link = std::filesystem::read_symlink(descriptor.path(), link_error).string();
+            const auto link = std::filesystem::read_symlink(descriptor->path(), link_error).string();
             if (link_error == std::errc::permission_denied) denied = true;
             if (link.rfind("socket:[", 0) == 0 && link.back() == ']')
                 owners[link.substr(8, link.size() - 9)] = name + " (pid " + pid + ")";
