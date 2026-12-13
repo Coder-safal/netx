@@ -53,4 +53,6 @@ Result trace_check(const Target& target, const Options& options);
 std::string status_name(Status status);
 int result_exit(const std::vector<Result>& results);
 void render_results(const std::vector<Result>& results, bool json, std::ostream& output);
+// Escape control characters and invalid UTF-8 for terminal text output.
+std::string printable_text(const std::string& value);
 }

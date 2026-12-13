@@ -56,6 +56,37 @@ std::string quote(const std::string& value) {
     out << '"';
     return out.str();
 }
+// Text reports carry remote data (DNS records, certificate fields, helper output). Escape control characters
+// and invalid UTF-8 so a hostile value cannot inject terminal escape sequences. Newlines inside multi-line
+// values are kept and indented under their key.
+std::string printable(const std::string& value, const std::string& continuation = "") {
+    std::ostringstream out;
+    for (std::size_t index = 0; index < value.size(); ++index) {
+        const auto c = static_cast<unsigned char>(value[index]);
+        if (c == '\n') {
+            if (index + 1 < value.size()) {
+                out << '\n';
+                if (value[index + 1] != '\n') out << continuation;
+            }
+        } else if (c == '\t') {
+            out << '\t';
+        } else if (c < 32 || c == 127) {
+            out << "\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c) << std::dec;
+        } else if (c < 128) {
+            out << static_cast<char>(c);
+        } else if (const auto length = utf8_length(value, index)) {
+            // U+0080..U+009F (C1 controls, encoded C2 80..C2 9F) include CSI and are honoured by some terminals.
+            if (length == 2 && c == 0xc2 && static_cast<unsigned char>(value[index + 1]) <= 0x9f)
+                out << "\\u00" << std::hex << std::setw(2) << std::setfill('0')
+                    << static_cast<int>(static_cast<unsigned char>(value[index + 1])) << std::dec;
+            else out.write(value.data() + index, static_cast<std::streamsize>(length));
+            index += length - 1;
+        } else {
+            out << "\xef\xbf\xbd";
+        }
+    }
+    return out.str();
+}
 }
 
 bool NaturalLess::operator()(const std::string& left, const std::string& right) const {
@@ -101,6 +132,7 @@ int result_exit(const std::vector<Result>& results) {
     }
     return warning ? 3 : 0;
 }
+std::string printable_text(const std::string& value) { return printable(value, "  "); }
 void render_results(const std::vector<Result>& results, bool json, std::ostream& output) {
     if (json) output << "{\"schema_version\":1,\"exit_code\":" << result_exit(results) << ",\"results\":[";
     bool first = true;
@@ -126,12 +158,13 @@ void render_results(const std::vector<Result>& results, bool json, std::ostream&
             }
             output << "]}";
         } else {
-            output << status_name(result.status) << ' ' << result.check << ": " << result.summary << '\n';
-            for (const auto& item : result.details) output << "  " << item.first << ": " << item.second << '\n';
+            output << status_name(result.status) << ' ' << printable(result.check) << ": " << printable(result.summary, "  ") << '\n';
+            for (const auto& item : result.details)
+                output << "  " << printable(item.first) << ": " << printable(item.second, "    ") << '\n';
             std::ostringstream elapsed;
             elapsed << std::fixed << std::setprecision(2) << result.elapsed_ms;
             output << (result.check == "DNS" ? "  Lookup time: " : "  Elapsed time: ") << elapsed.str() << " ms\n";
-            for (const auto& hint : result.hints) output << "  Hint: " << hint << '\n';
+            for (const auto& hint : result.hints) output << "  Hint: " << printable(hint, "    ") << '\n';
         }
     }
     if (json) output << "]}\n";
