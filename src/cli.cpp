@@ -5,12 +5,14 @@
 #include <arpa/inet.h>
 #include <charconv>
 #include <cctype>
+#include <filesystem>
 #include <iomanip>
 #include <map>
 #include <ostream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unistd.h>
 
 namespace netx {
 namespace {
@@ -96,6 +98,7 @@ Result dns_result(const DnsOptions& options, const std::function<DnsResult(const
     if (!response.error.empty()) {
         result.status = Status::fail;
         result.summary += ": " + response.error;
+        result.details["error_type"] = response.error_type.empty() ? "error" : response.error_type;
         result.hints.push_back("Check the hostname, requested record type, and DNS resolver.");
     } else {
         for (std::size_t index = 0; index < response.records.size(); ++index) {
@@ -124,11 +127,11 @@ std::vector<Result> diagnose(const Target& target, const Options& options,
         auto dns = dns_result({target.host, options.family == 6 ? "AAAA" : "A", "", options.timeout}, resolver);
         if (dns.status == Status::fail && options.family == 0) {
             // Keep the A failure visible instead of replacing it with the AAAA attempt.
-            const auto ipv4 = dns;
+            const auto a_lookup = dns;
             dns = dns_result({target.host, "AAAA", "", options.timeout}, resolver);
-            dns.elapsed_ms += ipv4.elapsed_ms;
-            if (dns.status == Status::fail) dns.summary = ipv4.summary + "; " + dns.summary;
-            else dns.details["ipv4_lookup"] = ipv4.summary;
+            dns.elapsed_ms += a_lookup.elapsed_ms;
+            if (dns.status == Status::fail) dns.summary = a_lookup.summary + "; " + dns.summary;
+            else dns.details["ipv4_lookup"] = a_lookup.summary;
         }
         results.push_back(dns);
     }
@@ -185,10 +188,6 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
         const std::string command(arguments[0]);
         const std::set<std::string> commands{"dns", "http", "tls", "diagnose", "check", "tcp", "ports", "ping", "trace"};
         if (!commands.count(command)) throw std::invalid_argument("unknown command or invalid top-level option: " + command);
-        if (arguments.size() == 2 && (arguments[1] == "--help" || arguments[1] == "-h")) {
-            output << help;
-            return 0;
-        }
         const std::map<std::string, std::set<std::string>> allowed{
             {"dns", {"--type", "--server", "--compare", "--timeout", "--json"}},
             {"http", {"--timeout", "--json", "--max-redirects", "--max-body", "--ca-file", "-4", "-6", "--ipv4", "--ipv6"}},
@@ -203,20 +202,35 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
         const std::set<std::string> flags{"--json", "--chain", "--established", "--deployment", "-4", "-6", "--ipv4", "--ipv6"};
         std::map<std::string, std::string> values;
         std::string input;
+        bool show_help = false;
         for (std::size_t i = 1; i < arguments.size(); ++i) {
             const std::string token(arguments[i]);
-            if (!token.empty() && token[0] == '-') {
-                if (!allowed.at(command).count(token)) throw std::invalid_argument("unknown option for " + command + ": " + token);
+            if (token.empty()) throw std::invalid_argument("empty argument");
+            if (token[0] == '-') {
+                // --help is accepted anywhere an option is, as CLI_SPEC.md promises. Arguments after it are not
+                // validated; problems before it are still reported.
+                if (token == "--help" || token == "-h") { show_help = true; break; }
+                if (!allowed.at(command).count(token)) {
+                    const auto equals = token.find('=');
+                    if (equals != std::string::npos && allowed.at(command).count(token.substr(0, equals)))
+                        throw std::invalid_argument("write " + token.substr(0, equals) + " VALUE as two arguments, not " + token);
+                    throw std::invalid_argument("unknown option for " + command + ": " + token);
+                }
                 if (values.count(token)) throw std::invalid_argument("repeated option: " + token);
                 if (flags.count(token)) values[token] = "true";
                 else {
                     if (++i == arguments.size()) throw std::invalid_argument("missing value for " + token);
+                    if (arguments[i].empty()) throw std::invalid_argument("empty value for " + token);
                     values[token] = arguments[i];
                 }
             } else {
                 if (!input.empty()) throw std::invalid_argument("expected one target");
                 input = token;
             }
+        }
+        if (show_help) {
+            output << help;
+            return 0;
         }
         if ((command == "ports" && !input.empty()) || (command != "ports" && input.empty()))
             throw std::invalid_argument(command == "ports" ? "ports takes no target" : "missing target, for example: netx " + command + " safal.me");
@@ -230,7 +244,12 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
         const bool v6 = values.count("-6") || values.count("--ipv6");
         if (v4 && v6) throw std::invalid_argument("choose either IPv4 or IPv6");
         options.family = v4 ? 4 : v6 ? 6 : 0;
-        if (values.count("--ca-file")) options.ca_file = values["--ca-file"];
+        if (values.count("--ca-file")) {
+            options.ca_file = values["--ca-file"];
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(options.ca_file, error) || access(options.ca_file.c_str(), R_OK) != 0)
+                throw std::invalid_argument("cannot read --ca-file " + options.ca_file);
+        }
         if (values.count("--max-redirects")) options.redirects = integer(values["--max-redirects"], 0, 50, "--max-redirects");
         if (values.count("--max-body")) options.body_limit = integer(values["--max-body"], 1, 104857600, "--max-body");
         if (values.count("--count")) options.count = integer(values["--count"], 1, 20, "--count");
@@ -242,7 +261,11 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
         }
         std::vector<Result> results;
         if (command == "dns") {
-            if (!valid_host(input)) throw std::invalid_argument("expected a DNS hostname or IP address, not a URL");
+            if (input.find("://") != std::string::npos || input.find('/') != std::string::npos)
+                throw std::invalid_argument("expected a DNS hostname or IP address, not a URL");
+            if (!valid_host(input))
+                throw std::invalid_argument("invalid DNS name: use letters, digits, hyphens, and underscores, "
+                                            "labels of 1 to 63 characters, and at most 253 characters in total");
             DnsOptions dns{input, values.count("--type") ? values["--type"] : "A", "", options.timeout};
             if (!dns_type(dns.type)) throw std::invalid_argument("unsupported --type; use A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, or PTR");
             if (values.count("--server") && values.count("--compare")) throw std::invalid_argument("choose --server or --compare");
@@ -254,7 +277,18 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
         } else if (command == "ports") results.push_back(ports_check(options));
         else {
             auto target = parse_target(input);
+            if (!valid_host(target.host))
+                throw std::invalid_argument("invalid hostname: labels must be 1 to 63 characters and the name at most "
+                                            "253 characters");
+            if (command == "tls" && !target.secure)
+                throw std::invalid_argument("tls expects HOST[:PORT] or an https:// URL, not an http:// URL");
             if (options.port_filter) target.port = options.port_filter;
+            in_addr literal4{};
+            in6_addr literal6{};
+            if ((options.family == 6 && inet_pton(AF_INET, target.host.c_str(), &literal4) == 1) ||
+                (options.family == 4 && inet_pton(AF_INET6, target.host.c_str(), &literal6) == 1))
+                throw std::invalid_argument("the target is an IPv" + std::to_string(options.family == 6 ? 4 : 6) +
+                                            " address, which conflicts with -" + std::to_string(options.family));
             if (command == "http") results.push_back(http_check(target, options));
             else if (command == "tls") results.push_back(tls_check(target, options));
             else if (command == "tcp") results = tcp_checks(target, options);
@@ -263,7 +297,7 @@ int run_cli(const std::vector<std::string_view>& arguments, std::ostream& output
             else results = diagnose(target, options, resolver);
         }
         if (command == "check" && !options.json) {
-            for (const auto& result : results) output << status_name(result.status) << ' ' << result.check << ": " << result.summary << '\n';
+            for (const auto& result : results) output << status_name(result.status) << ' ' << printable_text(result.check) << ": " << printable_text(result.summary) << '\n';
         } else if (command == "dns" && !options.json && result_exit(results) == 1) {
             render_results(results, false, errors);
         } else render_results(results, options.json, output);
