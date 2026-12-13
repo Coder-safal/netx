@@ -25,17 +25,22 @@ DnsResult parse_dns_response(const unsigned char* packet, int size, int type) {
     ns_msg message{};
     if (size < NS_HFIXEDSZ || ns_initparse(packet, size, &message) < 0) {
         result.error = "Malformed DNS response";
+        result.error_type = "malformed";
         return result;
     }
     const int code = ns_msg_getflag(message, ns_f_rcode);
     if (code != ns_r_noerror) {
         result.error = code == ns_r_nxdomain ? "NXDOMAIN: domain does not exist" :
                        code == ns_r_servfail ? "SERVFAIL: resolver failed" :
+                       code == ns_r_refused ? "REFUSED: resolver refused the query" :
                        "DNS server returned error " + std::to_string(code);
+        result.error_type = code == ns_r_nxdomain ? "nxdomain" : code == ns_r_servfail ? "servfail" :
+                            code == ns_r_refused ? "refused" : "server_error";
         return result;
     }
     if (ns_msg_getflag(message, ns_f_tc)) {
         result.error = "Truncated DNS response";
+        result.error_type = "truncated";
         return result;
     }
     for (int index = 0; index < ns_msg_count(message, ns_s_an); ++index) {
@@ -43,6 +48,7 @@ DnsResult parse_dns_response(const unsigned char* packet, int size, int type) {
         if (ns_parserr(&message, ns_s_an, index, &record) < 0) {
             result.records.clear();
             result.error = "Malformed DNS answer";
+            result.error_type = "malformed";
             return result;
         }
         if (static_cast<int>(ns_rr_type(record)) != type || ns_rr_class(record) != ns_c_in) {
@@ -87,18 +93,20 @@ DnsResult parse_dns_response(const unsigned char* packet, int size, int type) {
             }
             if (valid && type == ns_t_soa) {
                 if (offset + 20 != length) valid = false;
-                else for (int i = 0; i < 5; ++i) text += " " + std::to_string(ns_get32(data + offset + i * 4));
+                else for (unsigned i = 0; i < 5; ++i) text += " " + std::to_string(ns_get32(data + offset + i * 4u));
             } else if (offset != length) valid = false;
         }
         if (!valid) {
             result.records.clear();
             result.error = "Malformed DNS record data";
+            result.error_type = "malformed";
             return result;
         }
         result.records.push_back({text, ns_rr_ttl(record)});
     }
     if (result.records.empty()) {
         result.error = "No records of the requested type";
+        result.error_type = "no_records";
     }
     return result;
 }
@@ -108,6 +116,7 @@ DnsResult lookup_dns(const DnsOptions& options) {
     struct __res_state state{};
     if (res_ninit(&state) != 0) {
         result.error = "Cannot initialize the system DNS resolver";
+        result.error_type = "internal";
         return result;
     }
     struct ResolverGuard {
@@ -132,26 +141,27 @@ DnsResult lookup_dns(const DnsOptions& options) {
                 const auto number = std::stoi(port, &consumed);
                 if (number < 1 || number > 65535 || consumed != port.size()) throw std::invalid_argument("port");
                 server.sin_port = htons(number);
-            } catch (...) { result.error = "Invalid DNS server port"; return result; }
+            } catch (...) { result.error = "Invalid DNS server port"; result.error_type = "internal"; return result; }
             address.resize(colon);
         }
         if (inet_pton(AF_INET, address.c_str(), &server.sin_addr) != 1) {
             result.error = "DNS server must be an IPv4 address";
+            result.error_type = "internal";
             return result;
         }
 #ifdef __GLIBC__
         // glibc stores IPv6 resolv.conf servers in heap-allocated _u._ext.nsaddrs entries and res_nclose only
         // frees the first nscount of them. Release them all before narrowing to one server so none leak.
-        for (auto& address : state._u._ext.nsaddrs) {
-            std::free(address);
-            address = nullptr;
+        for (auto& stored : state._u._ext.nsaddrs) {
+            std::free(stored);
+            stored = nullptr;
         }
 #endif
         state.nsaddr_list[0] = server;
         state.nscount = 1;
     }
     const int type = dns_type(options.type);
-    if (!type) { result.error = "Unsupported DNS type"; return result; }
+    if (!type) { result.error = "Unsupported DNS type"; result.error_type = "internal"; return result; }
     std::string host = options.host;
     if (type == ns_t_ptr) {
         in_addr ipv4{};
@@ -175,15 +185,17 @@ DnsResult lookup_dns(const DnsOptions& options) {
     std::array<unsigned char, NS_PACKETSZ> query{};
     const int query_size = res_nmkquery(&state, ns_o_query, host.c_str(), ns_c_in, type,
                                       nullptr, 0, nullptr, query.data(), query.size());
-    if (query_size < 0) { result.error = "Cannot construct DNS query"; return result; }
+    if (query_size < 0) { result.error = "Cannot construct DNS query"; result.error_type = "internal"; return result; }
     const auto start = std::chrono::steady_clock::now();
     errno = 0;
     const int size = res_nsend(&state, query.data(), query_size, packet.data(), packet.size());
     if (size < 0) {
-        result.error = errno == ETIMEDOUT ? "DNS timeout: resolver did not respond" :
-                                           "DNS resolver unavailable or response invalid";
+        const bool timed_out = errno == ETIMEDOUT;
+        result.error = timed_out ? "DNS timeout: resolver did not respond" : "DNS resolver unavailable or response invalid";
+        result.error_type = timed_out ? "timeout" : "unavailable";
     } else if (size > static_cast<int>(packet.size())) {
         result.error = "DNS response exceeds the buffer limit";
+        result.error_type = "malformed";
     } else {
         result = parse_dns_response(packet.data(), size, type);
     }
