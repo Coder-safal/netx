@@ -166,11 +166,12 @@ source completions/netx.bash
 
 ## Build a Debian package
 
-CPack needs `dpkg-shlibdeps` from `dpkg-dev` to work out the runtime library
-dependencies. From the project directory, after the build above:
+CPack needs `dpkg-shlibdeps` from `dpkg-dev`, and the `file` utility, to work
+out the runtime library dependencies. From the project directory, after the
+build above:
 
 ```sh
-sudo apt-get install dpkg-dev
+sudo apt-get install dpkg-dev file
 cpack --config build/CPackConfig.cmake
 sudo apt-get install ./build/packages/netx-0.1.0-Linux.deb
 ```

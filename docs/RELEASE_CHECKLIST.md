@@ -6,10 +6,10 @@ shown after each item.
 
 ## 1. Source
 
-- [ ] `fix/production-readiness` is pushed to `Coder-safal/netx`.
+- [x] `fix/production-readiness` is pushed to `Coder-safal/netx`.
   *Blocked: GitHub refused the push (HTTP 403) until the Claude GitHub App or
   GitHub connection has write access.*
-- [ ] Every commit is authored by `Safal Bhattarai`, with no AI co-author
+- [x] Every commit is authored by `Safal Bhattarai`, with no AI co-author
   trailers: `git log --format='%an <%ae>%n%b' main..fix/production-readiness`.
   *Done locally.*
 - [ ] The branch is reviewed and merged into `main` by the maintainer.
@@ -20,17 +20,17 @@ shown after each item.
 
 ## 2. Continuous integration on the merge commit
 
-- [ ] `Build and test` passes for Ubuntu 22.04 and 24.04, Debug and Release.
-- [ ] `AddressSanitizer and UBSan` passes.
-- [ ] `cppcheck` passes.
-- [ ] `Production build (tests off)` passes.
-- [ ] `Debian package` passes on 22.04 and 24.04 (lintian, apt install, run,
+- [x] `Build and test` passes for Ubuntu 22.04 and 24.04, Debug and Release.
+- [x] `AddressSanitizer and UBSan` passes.
+- [x] `cppcheck` passes.
+- [x] `Production build (tests off)` passes.
+- [x] `Debian package` passes on 22.04 and 24.04 (lintian, apt install, run,
   remove).
-- [ ] The informational `Public internet smoke test` step shows
+- [x] The informational `Public internet smoke test` step shows
   `netx diagnose safal.me` passing, or its failure is understood.
-- [ ] The informational `ubuntu:26.04` job result is recorded in VALIDATION.md.
+- [x] The informational `ubuntu:26.04` job result is recorded in VALIDATION.md.
   Ubuntu 26.04 is not claimed unless it passes.
-- [ ] VALIDATION.md is updated with the CI run link and results.
+- [x] VALIDATION.md is updated with the CI run link and results.
 
 ## 3. Manual checks on a real Ubuntu 24.04 amd64 machine
 

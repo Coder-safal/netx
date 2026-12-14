@@ -53,7 +53,8 @@ Inside those entries:
   and controlled `ping`/`traceroute` helpers. Every JSON report is checked
   against schema 1. VERIFIED: 20 passed, 2 skipped, 0 failed. The two skips are
   `test_ipv6_http_and_tls` and `test_tcp_ipv6`, because this kernel has no
-  IPv6; they run on GitHub-hosted runners (PENDING).
+  IPv6. The suite also passed on GitHub-hosted Ubuntu 22.04 and 24.04 runners
+  (CI run below), where IPv6 loopback is available.
 - `docs_consistency`: for each command, the options the binary accepts equal the
   bash completion and the usage-guide table, and every option and command
   appears in the man page and CLI spec. VERIFIED: 0 mismatches. A deliberate
@@ -87,11 +88,11 @@ Built from a fresh clone with the production configuration and
 | `lintian` | VERIFIED: no errors or warnings; two informational tags (`.comment` section, no fortified functions) |
 | `sudo apt-get install ./build/packages/netx-0.1.0-Linux.deb` | VERIFIED (as root, without `sudo`) |
 | `command -v netx` is `/usr/bin/netx`; `netx --version` prints `netx 0.1.0`; `netx --help` | VERIFIED |
-| Man page renders with `man --warnings` and no warnings | VERIFIED from the package contents. This container's dpkg excludes `/usr/share/man`, so `man netx` after installation is checked in CI instead (PENDING) |
+| Man page renders with `man --warnings` and no warnings | VERIFIED from the package contents. This container's dpkg excludes `/usr/share/man`, so CI checks it after installation instead: on Ubuntu 22.04 and 24.04 the installed package lists the man page and its `.TH` header reads correctly (VERIFIED in CI). `man --warnings` on an installed system is NOT VERIFIED |
 | Bash completion completes commands and per-command options | VERIFIED |
 | `sudo apt-get remove netx` removes the binary, completion, and docs | VERIFIED |
 | A user-local copy in `~/.local/bin` shadows `/usr/bin/netx` until removed; `type -a netx` and `hash -r` show and fix it | VERIFIED; documented in README |
-| `netx diagnose safal.me` | BLOCKED: no public DNS here (DNS step reports NXDOMAIN, exit 1). Runs as a non-gating CI step on GitHub runners (PENDING) |
+| `netx diagnose safal.me` | BLOCKED here (no public DNS). VERIFIED from the installed package in CI on Ubuntu 22.04 and 24.04 (2026-12-14): DNS, TCP, TLS, and HTTP all PASS. On 22.04 the runner resolved an IPv6 address but had no IPv6 route, so TCP/IPv6 reported FAIL while TCP/IPv4 passed and the TCP check passed overall; on 24.04 TCP/IPv6 was SKIPPED (no IPv6 address) |
 
 SHA-256 of the package built here (local build, not a release artifact):
 `817314cc835bbe37d9c21af7c0d1dc5af134ccf414dc1370e0a6183fe8fd9bba`.
@@ -101,9 +102,9 @@ The release asset must be built by CI or rebuilt and re-hashed at release time.
 
 | Release | Status |
 |---|---|
-| Ubuntu 24.04 amd64 | VERIFIED here: build, tests, package, install, run, remove |
-| Ubuntu 22.04 amd64 | PENDING: CI builds, tests, and packages it. On `main` (`13952fb`) CI failed on 22.04; the cause (HTTP/1.0 fixture bodies ended by a TLS close without close_notify, rejected by libcurl 7.81 with OpenSSL 3) is fixed in `da79977`, but that fix has not run on 22.04 yet. Not claimed compatible until CI passes |
-| Ubuntu 26.04 | NOT VERIFIED: a non-gating `ubuntu:26.04` container job is in CI; no claim is made |
+| Ubuntu 24.04 amd64 | VERIFIED here and in CI: build, tests (Debug and Release), sanitizers, package, lintian, install, run, remove |
+| Ubuntu 22.04 amd64 | VERIFIED in CI: build and tests (Debug and Release), package, lintian, install, run, remove. The 22.04 failure on `main` (`13952fb`), caused by HTTP/1.0 fixture bodies ended by a TLS close without close_notify, is fixed by `da79977` |
+| Ubuntu 26.04 | NOT VERIFIED: in the non-gating `ubuntu:26.04` container job (GCC 16, CMake 4.2) the build and all 6 tests passed, but packaging failed because the minimal container lacked the `file` utility that CPack needs for `dpkg-shlibdeps`. The job now installs `file`; it has not passed end to end yet, so no claim is made |
 | Other distributions, architectures | NOT VERIFIED; the `.deb` targets Ubuntu 24.04 amd64 only |
 
 ## Continuous integration
@@ -111,13 +112,16 @@ The release asset must be built by CI or rebuilt and re-hashed at release time.
 | Check | Status |
 |---|---|
 | Workflow parses as YAML; package-job shell steps run locally under `bash -e` | VERIFIED |
-| GitHub Actions run of the updated workflow | BLOCKED: pushing to `Coder-safal/netx` was refused (HTTP 403, the Claude GitHub App has no write access to the repository). Runs once the branch is pushed |
+| GitHub Actions run of the updated workflow | VERIFIED: [run 49201454859](https://github.com/Coder-safal/netx/actions/runs/49201454859) on `6363983` (2026-12-14). All 9 gating jobs passed: Build and test on 22.04 and 24.04 in Debug and Release, AddressSanitizer and UBSan, cppcheck, Production build, and Debian package on 22.04 and 24.04. The informational `ubuntu:26.04` job failed at packaging, as described above |
 
 ## Public internet and manual comparisons
 
-BLOCKED in this environment (no public DNS). The comparisons recorded on
-2026-10-27 below were made before the fixes on this branch and are kept for
-reference; they should be repeated before release (see the release checklist).
+BLOCKED in this environment (no public DNS). The installed package ran
+`netx diagnose safal.me` successfully in CI on 2026-12-14 (see Debian
+package). The side-by-side comparisons with `dig`, `curl`, and `openssl`
+recorded on 2026-10-27 below were made before the fixes on this branch and are
+kept for reference; they should be repeated before release (see the release
+checklist).
 
 ### 2026-10-27 comparisons (previous environment)
 
@@ -132,4 +136,4 @@ reference; they should be repeated before release (see the release checklist).
 ## Not claimed
 
 No GitHub Release, tag, APT repository, or PPA exists. No external review has
-been done. Ubuntu 22.04 and 26.04 compatibility is not claimed until CI passes.
+been done. Ubuntu 26.04 compatibility is not claimed until its CI job passes end to end.

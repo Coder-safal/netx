@@ -32,11 +32,11 @@ On Ubuntu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake python3 openssl dpkg-dev
+sudo apt-get install build-essential cmake python3 openssl dpkg-dev file
 ```
 
-Git is needed for source control. Ninja is optional. `dpkg-dev` is needed only to
-build the Debian package. CI builds with the platform compiler and Make in both
+Git is needed for source control. Ninja is optional. `dpkg-dev` and `file` are needed
+only to build the Debian package. CI builds with the platform compiler and Make in both
 Debug and Release configurations, with warnings treated as errors.
 
 ## 6. Libraries
