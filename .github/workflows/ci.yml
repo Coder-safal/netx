@@ -187,4 +187,6 @@ jobs:
           apt-get install -y ./build/packages/netx-0.1.0-Linux.deb
           netx --version | grep -qx 'netx 0.1.0'
           apt-get remove -y netx
+          hash -r
           if command -v netx; then echo 'netx is still on PATH'; exit 1; fi
+          if test -e /usr/bin/netx; then echo '/usr/bin/netx still exists'; exit 1; fi
