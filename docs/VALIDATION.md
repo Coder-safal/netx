@@ -104,7 +104,7 @@ The release asset must be built by CI or rebuilt and re-hashed at release time.
 |---|---|
 | Ubuntu 24.04 amd64 | VERIFIED here and in CI: build, tests (Debug and Release), sanitizers, package, lintian, install, run, remove |
 | Ubuntu 22.04 amd64 | VERIFIED in CI: build and tests (Debug and Release), package, lintian, install, run, remove. The 22.04 failure on `main` (`13952fb`), caused by HTTP/1.0 fixture bodies ended by a TLS close without close_notify, is fixed by `da79977` |
-| Ubuntu 26.04 | NOT VERIFIED: in the non-gating `ubuntu:26.04` container job (GCC 16, CMake 4.2) the build and all 6 tests passed, but packaging failed because the minimal container lacked the `file` utility that CPack needs for `dpkg-shlibdeps`. The job now installs `file`; it has not passed end to end yet, so no claim is made |
+| Ubuntu 26.04 | VERIFIED in CI only, in the non-gating `ubuntu:26.04` container job (GCC 15.2, CMake 4.2): build with warnings as errors, all 6 tests, package, install, run, and remove. The first two runs failed in CI setup, not in netx: the container lacked the `file` utility that CPack needs (fixed in `8bd99be`), and dash's command cache hid the removal (fixed in `59404e6`). Not tested on a full 26.04 install; the release targets 24.04 |
 | Other distributions, architectures | NOT VERIFIED; the `.deb` targets Ubuntu 24.04 amd64 only |
 
 ## Continuous integration
@@ -112,7 +112,7 @@ The release asset must be built by CI or rebuilt and re-hashed at release time.
 | Check | Status |
 |---|---|
 | Workflow parses as YAML; package-job shell steps run locally under `bash -e` | VERIFIED |
-| GitHub Actions run of the updated workflow | VERIFIED: [run 49201454859](https://github.com/Coder-safal/netx/actions/runs/49201454859) on `6363983` (2026-12-14). All 9 gating jobs passed: Build and test on 22.04 and 24.04 in Debug and Release, AddressSanitizer and UBSan, cppcheck, Production build, and Debian package on 22.04 and 24.04. The informational `ubuntu:26.04` job failed at packaging, as described above |
+| GitHub Actions run of the updated workflow | VERIFIED: [run 49201961953](https://github.com/Coder-safal/netx/actions/runs/49201961953) on `59404e6` (2026-12-14). All 10 jobs passed: Build and test on 22.04 and 24.04 in Debug and Release, AddressSanitizer and UBSan, cppcheck, Production build, Debian package on 22.04 and 24.04, and the informational `ubuntu:26.04` container job. The first run ([49201454859](https://github.com/Coder-safal/netx/actions/runs/49201454859), on `6363983`) passed every gating job |
 
 ## Public internet and manual comparisons
 
@@ -136,4 +136,4 @@ checklist).
 ## Not claimed
 
 No GitHub Release, tag, APT repository, or PPA exists. No external review has
-been done. Ubuntu 26.04 compatibility is not claimed until its CI job passes end to end.
+been done. Ubuntu 26.04 is checked only in a CI container, not on a full install.
