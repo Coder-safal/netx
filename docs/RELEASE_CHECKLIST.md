@@ -1,24 +1,26 @@
 # v0.1.0 release checklist
 
 Tick each item only after doing it and seeing the result. Tagging and publishing
-happen only with the maintainer's explicit approval. Status on 2026-12-13 is
+happen only with the maintainer's explicit approval. Status on 2026-12-15 is
 shown after each item.
 
 ## 1. Source
 
 - [x] `fix/production-readiness` is pushed to `Coder-safal/netx`.
-  *Blocked: GitHub refused the push (HTTP 403) until the Claude GitHub App or
-  GitHub connection has write access.*
+  *Pushed on 2026-12-14; CI passed all 10 jobs on the branch.*
 - [x] Every commit is authored by `Safal Bhattarai`, with no AI co-author
   trailers: `git log --format='%an <%ae>%n%b' main..fix/production-readiness`.
-  *Done locally.*
+  *Checked on the pushed branch.*
 - [ ] The branch is reviewed and merged into `main` by the maintainer.
-- [ ] `CMakeLists.txt` says `VERSION 0.1.0` and `netx --version` prints
+- [x] `CMakeLists.txt` says `VERSION 0.1.0` and `netx --version` prints
   `netx 0.1.0`. *Done.*
 - [ ] `packaging/debian/changelog` has the real release date in its trailer line.
   *Set to 2026-12-13; update if the release date differs.*
 
 ## 2. Continuous integration on the merge commit
+
+*Passed on the branch head `ac627d1` on 2026-12-14 (CI run 49202196456). Confirm
+again on the merge commit.*
 
 - [x] `Build and test` passes for Ubuntu 22.04 and 24.04, Debug and Release.
 - [x] `AddressSanitizer and UBSan` passes.
